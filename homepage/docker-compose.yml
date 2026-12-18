@@ -1,6 +1,7 @@
 services:
   mongodb:
-    image: mongo:7
+    image: mongo:9.0
+    pull_policy: always
     container_name: mongodb
     restart: always
     environment:

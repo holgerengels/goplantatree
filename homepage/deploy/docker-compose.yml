@@ -1,6 +1,7 @@
 services:
   mongodb:
-    image: mongo:7
+    image: mongo:9.0
+    pull_policy: always
     container_name: goplantatree-mongo
     volumes:
       - mongo-data:/data/db
@@ -8,6 +9,7 @@ services:
 
   app:
     image: ghcr.io/holgerengels/goplantatree:latest
+    pull_policy: always
     container_name: goplantatree-app
     depends_on:
       - mongodb
