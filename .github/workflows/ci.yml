@@ -6,8 +6,8 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Täglicher Rebuild für frische Basis-Image- & Alpine-Sicherheitspatches (Node, Nginx, OpenSSL)
-    - cron: '0 3 * * *'
+    # Wöchentlicher Rebuild für frische Basis-Image- & Alpine-Sicherheitspatches (Node, Nginx, OpenSSL)
+    - cron: '0 4 * * 1'
   workflow_dispatch:
 
 permissions:
