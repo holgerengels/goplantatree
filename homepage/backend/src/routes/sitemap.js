@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { loadPublicEntities, DETAIL_PAGE_PREFIX } from '../utils/configLoader.js';
+import { escapeXml } from '../utils/sanitize.js';
 import Page from '../models/Page.js';
 
 const router = Router();
@@ -13,9 +14,9 @@ const router = Router();
  * - All published entities with a public detail view (config.public)
  *   whose template page "detail-<entity>" is published
  */
-router.get('/sitemap.xml', async (req, res) => {
+router.get('/sitemap.xml', async (_req, res, next) => {
     try {
-        const baseUrl = `${req.protocol}://${req.get('host')}`;
+        const baseUrl = (process.env.SITE_URL || 'https://goplantatree.org').replace(/\/$/, '');
         const urls = [];
 
         // 1. Homepage
@@ -98,18 +99,8 @@ ${xmlUrls}
         res.set('Cache-Control', 'public, max-age=3600'); // Cache 1 hour
         res.send(xml);
     } catch (err) {
-        console.error('[Sitemap] Error generating sitemap:', err);
-        res.status(500).send('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
+        next(err);
     }
 });
-
-function escapeXml(str) {
-    return str
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
-}
 
 export default router;

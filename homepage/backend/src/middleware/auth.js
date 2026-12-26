@@ -55,7 +55,7 @@ const auth = async (req, res, next) => {
     if (header && header.startsWith('Bearer ')) {
         const token = header.split(' ')[1];
         try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
             req.user = decoded;
             return next();
         } catch (err) {
@@ -66,6 +66,9 @@ const auth = async (req, res, next) => {
     // 2. Try API key
     const apiKey = req.headers['x-api-key'];
     if (apiKey) {
+        if (typeof apiKey !== 'string' || !apiKey.trim()) {
+            return res.status(401).json({ error: 'Ungültiger API-Key' });
+        }
         try {
             const user = await User.findOne({ apiKey }).populate('profiles');
             if (!user) {
@@ -91,8 +94,9 @@ const auth = async (req, res, next) => {
 /**
  * Permission-based authorization middleware.
  * Usage: auth, requirePermission('orders', 'read')
+ *        auth, requirePermission('profiles', 'update', { requireAll: true })
  */
-const requirePermission = (resource, action) => {
+const requirePermission = (resource, action, { requireAll = false } = {}) => {
     return (req, res, next) => {
         if (!req.user || !req.user.permissions) {
             return res.status(403).json({ error: 'Keine Berechtigung (Kein Profil)' });
@@ -104,7 +108,7 @@ const requirePermission = (resource, action) => {
         }
         
         const scope = resPerms[action];
-        if (!scope || scope === 'none') {
+        if (!scope || scope === 'none' || (requireAll && scope !== 'all')) {
             return res.status(403).json({ error: `Aktion ${action} auf ${resource} verweigert` });
         }
         
@@ -121,7 +125,7 @@ const optionalAuth = (req, res, next) => {
     if (header && header.startsWith('Bearer ')) {
         const token = header.split(' ')[1];
         try {
-            req.user = jwt.verify(token, process.env.JWT_SECRET);
+            req.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
         } catch (err) {
             // ignore invalid token
         }

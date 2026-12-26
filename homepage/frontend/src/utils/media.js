@@ -1,3 +1,19 @@
+const escapeHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizeHttpUrl = (url) => {
+    if (!url || typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+        return escapeHtml(trimmed);
+    }
+    return null;
+};
+
 export function buildCaption(media) {
     if (!media) return '';
 
@@ -5,20 +21,23 @@ export function buildCaption(media) {
 
     // Title
     if (media.title) {
-        parts.push(`<span class="media-caption-title">${media.title}</span>`);
+        parts.push(`<span class="media-caption-title">${escapeHtml(media.title)}</span>`);
     }
 
     // Author
     if (media.author) {
-        let authorStr = media.authorLink 
-            ? `<a href="${media.authorLink}" target="_blank" rel="noopener noreferrer">${media.author}</a>`
-            : media.author;
+        const safeAuthor = escapeHtml(media.author);
+        const safeAuthorLink = sanitizeHttpUrl(media.authorLink);
+        const authorStr = safeAuthorLink
+            ? `<a href="${safeAuthorLink}" target="_blank" rel="noopener noreferrer">${safeAuthor}</a>`
+            : safeAuthor;
         parts.push(`© ${authorStr}`);
     }
 
     // Source
-    if (media.sourceLink) {
-        parts.push(`(<a href="${media.sourceLink}" target="_blank" rel="noopener noreferrer">Quelle</a>)`);
+    const safeSourceLink = sanitizeHttpUrl(media.sourceLink);
+    if (safeSourceLink) {
+        parts.push(`(<a href="${safeSourceLink}" target="_blank" rel="noopener noreferrer">Quelle</a>)`);
     }
 
     // Combine Title, Author, Source
@@ -27,9 +46,11 @@ export function buildCaption(media) {
     // License
     let licenseStr = '';
     if (media.license) {
-        licenseStr = media.licenseLink 
-            ? `<a href="${media.licenseLink}" target="_blank" rel="noopener noreferrer">${media.license}</a>`
-            : media.license;
+        const safeLicense = escapeHtml(media.license);
+        const safeLicenseLink = sanitizeHttpUrl(media.licenseLink);
+        licenseStr = safeLicenseLink
+            ? `<a href="${safeLicenseLink}" target="_blank" rel="noopener noreferrer">${safeLicense}</a>`
+            : safeLicense;
     }
 
     // Final composition
@@ -46,7 +67,6 @@ export function buildCaption(media) {
 
 export function mediaUrl(slug, variant) {
     if (!slug || typeof slug !== 'string') return null;
-    const base = `/api/v1/media/by-slug/${slug}/file`;
-    return variant ? `${base}?v=${variant}` : base;
+    const base = `/api/v1/media/by-slug/${encodeURIComponent(slug)}/file`;
+    return variant ? `${base}?v=${encodeURIComponent(variant)}` : base;
 }
-

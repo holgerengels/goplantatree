@@ -43,13 +43,12 @@ const mediaSchema = new mongoose.Schema({
 });
 
 // Auto-derive slug from originalName (without file extension) if not set
-mediaSchema.pre('validate', function(next) {
+mediaSchema.pre('validate', function () {
     if (!this.slug && this.originalName) {
         // Remove file extension before slugifying
         const nameWithoutExt = this.originalName.replace(/\.[^.]+$/, '');
         this.slug = slugify(nameWithoutExt);
     }
-    next();
 });
 
 export default mongoose.model('Media', mediaSchema);

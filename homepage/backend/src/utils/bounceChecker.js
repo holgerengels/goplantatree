@@ -1,18 +1,7 @@
 import { ImapFlow } from 'imapflow';
-import { readFileSync } from 'fs';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import MailLog from '../models/MailLog.js';
 import Subscriber from '../models/Subscriber.js';
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-let mailConfig;
-try {
-    const configPath = resolve(__dirname, '../../../config/mail.json');
-    mailConfig = JSON.parse(readFileSync(configPath, 'utf-8'));
-} catch {
-    mailConfig = { accounts: {} };
-}
+import { getAccountConfig } from './mailService.js';
 
 /**
  * Parse bounce emails from IMAP and update MailLog entries.
@@ -28,22 +17,13 @@ try {
  * @returns {Object} { checked: number, bounced: number, details: [] }
  */
 export async function checkBounces(accountKey) {
-    const account = mailConfig.accounts[accountKey];
-    if (!account) {
-        throw new Error(`[BounceChecker] No account config for "${accountKey}"`);
-    }
-
-    const user = process.env[account.envUser];
-    const pass = process.env[account.envPass];
-    if (!user || !pass) {
-        throw new Error(`[BounceChecker] Missing credentials for "${accountKey}"`);
-    }
+    const account = getAccountConfig(accountKey);
 
     const client = new ImapFlow({
         host: account.imapHost,
         port: account.imapPort,
         secure: true,
-        auth: { user, pass },
+        auth: { user: account.user, pass: account.pass },
         logger: false
     });
 

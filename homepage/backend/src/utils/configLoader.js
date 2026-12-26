@@ -14,9 +14,24 @@ export function loadConfig(name) {
     try {
         const filePath = join(CONFIG_DIR, `${name}.json`);
         return JSON.parse(readFileSync(filePath, 'utf-8'));
-    } catch {
-        return null;
+    } catch (err) {
+        if (err.code === 'ENOENT') return null;
+        throw new Error(`[configLoader] Fehler beim Laden von "${name}.json": ${err.message}`);
     }
+}
+
+/**
+ * Find and parse the entity configuration matching a CRUD resource name (e.g. 'orders').
+ */
+export function loadConfigForResource(resName) {
+    const files = readdirSync(CONFIG_DIR).filter(f => f.endsWith('.json'));
+    for (const file of files) {
+        const content = JSON.parse(readFileSync(join(CONFIG_DIR, file), 'utf-8'));
+        if (content.resource === resName) {
+            return content;
+        }
+    }
+    return null;
 }
 
 /**
@@ -40,31 +55,25 @@ export const DETAIL_PAGE_PREFIX = 'detail-';
  */
 export function loadPublicEntities() {
     const entities = [];
-    let files = [];
-    try {
-        files = readdirSync(CONFIG_DIR).filter(f => f.endsWith('.json'));
-    } catch (err) {
-        console.error('[configLoader] Cannot read config dir:', err.message);
-        return entities;
-    }
+    const files = readdirSync(CONFIG_DIR).filter(f => f.endsWith('.json'));
     for (const file of files) {
+        const config = JSON.parse(readFileSync(join(CONFIG_DIR, file), 'utf-8'));
+        if (!config.slug || !config.public || !config.resource) continue;
+        const modelName = config.resource.charAt(0).toUpperCase() + config.resource.slice(1).replace(/s$/, '');
+        let model;
         try {
-            const config = JSON.parse(readFileSync(join(CONFIG_DIR, file), 'utf-8'));
-            if (!config.slug || !config.public || !config.resource) continue;
-            const modelName = config.resource.charAt(0).toUpperCase() + config.resource.slice(1).replace(/s$/, '');
-            let model;
-            try { model = mongoose.model(modelName); } catch { continue; }
-            entities.push({
-                urlPrefix: config.slug,
-                scopeField: config.public.scopeField || null,
-                seo: config.public.seo || {},
-                sitemap: config.public.sitemap !== false,
-                publishedField: config.fields?.some(f => f.name === 'published') ? 'published' : null,
-                model
-            });
+            model = mongoose.model(modelName);
         } catch {
-            // Skip malformed configs
+            continue;
         }
+        entities.push({
+            urlPrefix: config.slug,
+            scopeField: config.public.scopeField || null,
+            seo: config.public.seo || {},
+            sitemap: config.public.sitemap !== false,
+            publishedField: config.fields?.some(f => f.name === 'published') ? 'published' : null,
+            model
+        });
     }
     return entities;
 }

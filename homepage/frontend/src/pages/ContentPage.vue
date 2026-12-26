@@ -142,6 +142,21 @@ useHead(() => {
     };
 });
 
+const notFoundError = () => {
+    const err = new Error('Seite nicht gefunden');
+    err.status = 404;
+    return err;
+};
+
+const fetchTemplateOrNullOn404 = async (templatePageSlug) => {
+    try {
+        return await api.get(`/pages/${templatePageSlug}`);
+    } catch (err) {
+        if (err?.status === 404) return null;
+        throw err;
+    }
+};
+
 /**
  * Load item + template page for entity detail mode.
  * Returns the filled page object, or throws if not found / not public.
@@ -149,26 +164,27 @@ useHead(() => {
 const loadEntityPage = async () => {
     await configStore.fetchEntities();
     const entityInfo = configStore.findBySlug(props.entity);
-    if (!entityInfo) throw new Error('Seite nicht gefunden');
+    if (!entityInfo) throw notFoundError();
     const config = await configStore.fetchConfig(entityInfo.configName);
-    if (!config.public) throw new Error('Seite nicht gefunden');
+    if (!config.public) throw notFoundError();
 
     // Scoped entities (slug only unique within scope) need the scope segment — and vice versa
     const scopeField = config.public.scopeField;
-    if (!!scopeField !== !!props.scope) throw new Error('Seite nicht gefunden');
+    if (!!scopeField !== !!props.scope) throw notFoundError();
     const query = scopeField ? `?${scopeField}=${encodeURIComponent(props.scope)}` : '';
 
-    const preferredTemplateSlug = props.templateSlug || `${DETAIL_PAGE_PREFIX}${props.entity}`;
+    const defaultTemplateSlug = `${DETAIL_PAGE_PREFIX}${props.entity}`;
+    const preferredTemplateSlug = props.templateSlug || defaultTemplateSlug;
     const [preferredTemplate, item] = await Promise.all([
-        api.get(`/pages/${preferredTemplateSlug}`).catch(() => null),
+        fetchTemplateOrNullOn404(preferredTemplateSlug),
         api.get(`${config.api.replace('/api/v1', '')}/${encodeURIComponent(props.id)}${query}`)
     ]);
 
     let template = preferredTemplate;
-    if (!template && preferredTemplateSlug !== `${DETAIL_PAGE_PREFIX}${props.entity}`) {
-        template = await api.get(`/pages/${DETAIL_PAGE_PREFIX}${props.entity}`).catch(() => null);
+    if (!template && preferredTemplateSlug !== defaultTemplateSlug) {
+        template = await fetchTemplateOrNullOn404(defaultTemplateSlug);
     }
-    if (!template || template.published === false) throw new Error('Seite nicht gefunden');
+    if (!template || template.published === false) throw notFoundError();
 
     const rawFields = (config.fields || []).filter(f => f.type === 'RichText').map(f => f.name);
     entityContext.value = { item, config };
@@ -193,12 +209,12 @@ const loadPage = async () => {
 
         // Template pages are only for dynamic entity rendering, not viewable directly
         if (!isEntityMode.value && page.value?.template) {
-            throw new Error('Seite nicht gefunden');
+            throw notFoundError();
         }
 
         configStore.pageHeroMode = hasHero.value;
     } catch (err) {
-        if (props.entity) {
+        if (props.entity && err?.status === 404) {
             const entityInfo = configStore.findBySlug(props.entity);
             const label = entityInfo?.label?.singular || 'Eintrag';
             error.value = `${label} nicht gefunden`;

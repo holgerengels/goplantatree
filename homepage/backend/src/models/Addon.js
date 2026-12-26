@@ -16,11 +16,10 @@ const addonSchema = new mongoose.Schema({
 });
 
 // Auto-derive slug from name if not set
-addonSchema.pre('validate', function(next) {
+addonSchema.pre('validate', function () {
     if (!this.slug && this.name) {
         this.slug = slugify(this.name);
     }
-    next();
 });
 
 addonSchema.index({ project: 1, sortOrder: 1 });

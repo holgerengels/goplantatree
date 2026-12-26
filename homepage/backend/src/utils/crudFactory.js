@@ -1,31 +1,11 @@
 import { Router } from 'express';
-import mongoose from 'mongoose';
-import { readFileSync, readdirSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import XLSX from 'xlsx';
 import multer from 'multer';
 import { auth, requirePermission, optionalAuth } from '../middleware/auth.js';
 import { findReferences, cascadeSlugUpdate } from './refIntegrity.js';
+import { loadConfigForResource } from './configLoader.js';
+import { escapeRegex, sanitizeSpreadsheetCell } from './sanitize.js';
 import ChangeLog from '../models/ChangeLog.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CONFIG_DIR = process.env.CONFIG_DIR || join(__dirname, '..', '..', '..', 'config');
-
-const getConfigForResource = (resName) => {
-    try {
-        const files = readdirSync(CONFIG_DIR).filter(f => f.endsWith('.json'));
-        for (const file of files) {
-            const content = JSON.parse(readFileSync(join(CONFIG_DIR, file), 'utf-8'));
-            if (content.resource === resName) {
-                return content;
-            }
-        }
-    } catch (err) {
-        console.error('Error reading config for export:', err);
-    }
-    return null;
-};
 
 const getVal = (item, key) => {
     if (!key.includes('.')) return item[key];
@@ -63,7 +43,7 @@ const formatExportValue = (val, type) => {
 
 const escapeCSV = (val) => {
     if (val === undefined || val === null) return '';
-    const str = String(val);
+    const str = String(sanitizeSpreadsheetCell(String(val)));
     if (str.includes(';') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
         return '"' + str.replace(/"/g, '""') + '"';
     }
@@ -223,12 +203,15 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
         postCreate,
         onImportDuplicate = null,
         disableRoutes = [],
+        requireAllActions = [],
         refIntegrityModel = null
     } = options;
 
+    const permOpts = (action) => ({ requireAll: requireAllActions.includes(action) });
+
     const readMiddleware = publicRead 
         ? [optionalAuth] 
-        : [auth, requirePermission(resourceName, 'read')];
+        : [auth, requirePermission(resourceName, 'read', permOpts('read'))];
 
     const scopeQuery = (req, query = {}) => {
         if (req.permissionScope === 'own' && req.user?.project) {
@@ -248,6 +231,11 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
         return req.user?.permissions?.[resourceName]?.read === 'all';
     };
 
+    const canReadUnpublished = (req) => {
+        const perm = req.user?.permissions?.[resourceName]?.read;
+        return perm === 'all' || perm === 'own';
+    };
+
     // GET /distinct/:field — Distinct values for a field (for autocomplete)
     if (!disableRoutes.includes('distinct')) {
         router.get('/distinct/:field', ...readMiddleware, async (req, res, next) => {
@@ -257,7 +245,12 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
                 if (!/^[a-zA-Z_]+$/.test(field)) {
                     return res.status(400).json({ error: 'Ungültiger Feldname' });
                 }
-                const values = await Model.distinct(field);
+                let filter = {};
+                if (publishedField && !canReadUnpublished(req)) {
+                    filter[publishedField] = true;
+                }
+                filter = scopeQuery(req, filter);
+                const values = await Model.distinct(field, filter);
                 // Filter out null/empty, sort alphabetically
                 const cleaned = values
                     .filter(v => v != null && v !== '')
@@ -279,7 +272,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
                 // e.g. ?project=my-project-slug filters by project slug string
                 for (const [key, val] of Object.entries(req.query)) {
                     if (['limit', 'skip', 'paged', 'count', 'sort', 'sortDir', 'all', 'type', 'status', 'available', 'search'].includes(key)) continue;
-                    if (Model.schema.paths[key] && Model.schema.paths[key].instance === 'String') {
+                    if (typeof val === 'string' && Model.schema.paths[key] && Model.schema.paths[key].instance === 'String') {
                         filter[key] = val;
                     }
                 }
@@ -296,8 +289,8 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
                 filter = scopeQuery(req, filter);
 
                 // Server-side search: build $or across all string fields
-                if (req.query.search) {
-                    const escaped = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                if (req.query.search && typeof req.query.search === 'string') {
+                    const escaped = escapeRegex(req.query.search);
                     const searchRegex = new RegExp(escaped, 'i');
                     const searchConditions = [];
                     for (const [path, schemaType] of Object.entries(Model.schema.paths)) {
@@ -317,7 +310,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
 
                 // Allow client-specified sort via ?sort=field&sortDir=asc|desc
                 let effectiveSort = sort;
-                if (req.query.sort) {
+                if (req.query.sort && typeof req.query.sort === 'string' && !req.query.sort.startsWith('$')) {
                     const dir = req.query.sortDir === 'desc' ? -1 : 1;
                     effectiveSort = { [req.query.sort]: dir };
                 }
@@ -361,7 +354,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
             // Apply query params directly as slug-based filters
             for (const [key, val] of Object.entries(req.query)) {
                 if (['limit', 'skip', 'all', 'type', 'status', 'available', 'search', 'format'].includes(key)) continue;
-                if (Model.schema.paths[key] && Model.schema.paths[key].instance === 'String') {
+                if (typeof val === 'string' && Model.schema.paths[key] && Model.schema.paths[key].instance === 'String') {
                     filter[key] = val;
                 }
             }
@@ -381,7 +374,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
             let items = await query;
 
             // Load configuration to get columns
-            const cfg = getConfigForResource(resourceName);
+            const cfg = loadConfigForResource(resourceName);
             const columns = cfg?.admin?.exportColumns || cfg?.admin?.columns || [];
 
             // If search filter is active, filter items using column keys
@@ -402,7 +395,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
                     const row = {};
                     for (const col of columns) {
                         const val = getVal(item, col.key);
-                        row[col.key] = formatExportValue(val, col.type);
+                        row[col.key] = sanitizeSpreadsheetCell(formatExportValue(val, col.type));
                     }
                     return row;
                 });
@@ -442,14 +435,14 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
         limits: { fileSize: 20 * 1024 * 1024 } // 20 MB limit
     });
 
-    router.post('/import', auth, requirePermission(resourceName, 'create'), upload.single('file'), async (req, res, next) => {
+    router.post('/import', auth, requirePermission(resourceName, 'create', permOpts('create')), upload.single('file'), async (req, res, next) => {
         try {
             if (!req.file) {
                 return res.status(400).json({ error: 'Keine Datei hochgeladen' });
             }
 
             // Load configuration to map headers
-            const cfg = getConfigForResource(resourceName);
+            const cfg = loadConfigForResource(resourceName);
             if (!cfg) {
                 return res.status(400).json({ error: 'Ressourcen-Konfiguration nicht gefunden' });
             }
@@ -793,6 +786,10 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
                     }
                 }
                 
+                if (publishedField && !canReadUnpublished(req)) {
+                    queryObj[publishedField] = true;
+                }
+
                 queryObj = scopeQuery(req, queryObj);
 
                 const item = await Model.findOne(queryObj);
@@ -808,7 +805,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
     if (!disableRoutes.includes('create')) {
         const createMiddleware = publicCreate
             ? []
-            : [auth, requirePermission(resourceName, 'create')];
+            : [auth, requirePermission(resourceName, 'create', permOpts('create'))];
 
         router.post('/', ...createMiddleware, async (req, res, next) => {
             try {
@@ -867,13 +864,18 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
 
     // PUT /:id — Update
     if (!disableRoutes.includes('update')) {
-        router.put('/:id', auth, requirePermission(resourceName, 'update'), async (req, res, next) => {
+        router.put('/:id', auth, requirePermission(resourceName, 'update', permOpts('update')), async (req, res, next) => {
             try {
                 let queryObj = { _id: req.params.id };
                 queryObj = scopeQuery(req, queryObj);
 
+                const cleanUpdate = {};
+                for (const [k, v] of Object.entries(req.body || {})) {
+                    if (k.startsWith('$') || ['_id', 'createdAt', 'updatedAt', '__v'].includes(k)) continue;
+                    cleanUpdate[k] = v;
+                }
                 if (req.permissionScope === 'own' && req.user?.project) {
-                    req.body.project = req.user.project;
+                    cleanUpdate.project = req.user.project;
                 }
 
                 // Load old state BEFORE update for changelog
@@ -883,13 +885,13 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
 
                 // Check if slug is changing and cascade update references
                 let cascadeResult = null;
-                if (refIntegrityModel && lookupField === 'slug' && req.body.slug) {
-                    if (oldDoc.slug !== req.body.slug) {
-                        cascadeResult = await cascadeSlugUpdate(refIntegrityModel, oldDoc.slug, req.body.slug);
+                if (refIntegrityModel && lookupField === 'slug' && cleanUpdate.slug) {
+                    if (oldDoc.slug !== cleanUpdate.slug) {
+                        cascadeResult = await cascadeSlugUpdate(refIntegrityModel, oldDoc.slug, cleanUpdate.slug);
                     }
                 }
 
-                const item = await Model.findOneAndUpdate(queryObj, req.body, { new: true, runValidators: true });
+                const item = await Model.findOneAndUpdate(queryObj, { $set: cleanUpdate }, { new: true, runValidators: true });
                 if (!item) return res.status(404).json({ error: 'Eintrag nicht gefunden oder keine Berechtigung' });
 
                 // Changelog: log update
@@ -922,7 +924,7 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
 
     // DELETE / — Bulk Delete
     if (!disableRoutes.includes('delete')) {
-        router.delete('/', auth, requirePermission(resourceName, 'delete'), async (req, res, next) => {
+        router.delete('/', auth, requirePermission(resourceName, 'delete', permOpts('delete')), async (req, res, next) => {
             try {
                 const { ids } = req.body;
                 if (!Array.isArray(ids) || !ids.length) {
@@ -993,9 +995,13 @@ export const createCrudRouter = (Model, resourceName, options = {}) => {
 
     // DELETE /:id — Delete
     if (!disableRoutes.includes('delete')) {
-        router.delete('/:id', auth, requirePermission(resourceName, 'delete'), async (req, res, next) => {
+        router.delete('/:id', auth, requirePermission(resourceName, 'delete', permOpts('delete')), async (req, res, next) => {
             try {
                 let queryObj = { _id: req.params.id };
+                if (publishedField && !canReadUnpublished(req)) {
+                    queryObj[publishedField] = true;
+                }
+
                 queryObj = scopeQuery(req, queryObj);
 
                 const item = await Model.findOne(queryObj);

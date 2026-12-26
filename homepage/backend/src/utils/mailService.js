@@ -1,19 +1,18 @@
 import nodemailer from 'nodemailer';
-import { readFileSync } from 'fs';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import MailLog from '../models/MailLog.js';
+import { loadConfig } from './configLoader.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+let cachedMailConfig = null;
 
-// ─── Load mail config ─────────────────────────────────────────────────
-let mailConfig;
-try {
-    const configPath = resolve(__dirname, '../../../config/mail.json');
-    mailConfig = JSON.parse(readFileSync(configPath, 'utf-8'));
-} catch {
-    console.warn('[Mail] mail.json not found — mail service disabled');
-    mailConfig = { accounts: {}, defaults: { rateLimitMs: 1500, maxPerHour: 200 } };
+function getMailConfig() {
+    if (!cachedMailConfig) {
+        const cfg = loadConfig('mail');
+        if (!cfg || !cfg.accounts || typeof cfg.accounts !== 'object') {
+            throw new Error('[Mail] config/mail.json fehlt oder enthält keine gültige "accounts"-Konfiguration.');
+        }
+        cachedMailConfig = cfg;
+    }
+    return cachedMailConfig;
 }
 
 /**
@@ -21,6 +20,7 @@ try {
  * Credentials come from environment variables referenced in mail.json.
  */
 export function getAccountConfig(accountKey) {
+    const mailConfig = getMailConfig();
     const account = mailConfig.accounts[accountKey];
     if (!account) {
         throw new Error(`[Mail] No mail account configured for "${accountKey}"`);
@@ -154,12 +154,12 @@ export function resolveMailAccount(projectSlug) {
  * Get available account keys.
  */
 export function getAccountKeys() {
-    return Object.keys(mailConfig.accounts);
+    return Object.keys(getMailConfig().accounts);
 }
 
 /**
  * Get rate limit config.
  */
 export function getRateLimitConfig() {
-    return mailConfig.defaults || { rateLimitMs: 1500, maxPerHour: 200 };
+    return getMailConfig().defaults || { rateLimitMs: 1500, maxPerHour: 200 };
 }

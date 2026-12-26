@@ -8,8 +8,8 @@ const router = Router();
 // POST /api/v1/auth/login
 router.post('/login', async (req, res) => {
     try {
-        const { username, password } = req.body;
-        if (!username || !password) {
+        const { username, password } = req.body || {};
+        if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
             return res.status(400).json({ error: 'Username und Passwort erforderlich' });
         }
 
@@ -25,16 +25,16 @@ router.post('/login', async (req, res) => {
 
         const permissions = mergeProfilePermissions(user.profiles);
 
-        // user.project is now a slug string — embedded directly into JWT
         const token = jwt.sign(
             { id: user._id, username: user.username, project: user.project, permissions },
             process.env.JWT_SECRET,
-            { expiresIn: '7d' }
+            { algorithm: 'HS256', expiresIn: '7d' }
         );
 
         res.json({ token, user: user.toJSON(), permissions });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('[Auth] Login error:', err.message);
+        res.status(500).json({ error: 'Interner Serverfehler' });
     }
 });
 
@@ -45,11 +45,11 @@ router.get('/me', async (req, res) => {
         return res.status(401).json({ error: 'Nicht authentifiziert' });
     }
     try {
-        const decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET);
+        const decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET, { algorithms: ['HS256'] });
         const user = await User.findById(decoded.id);
         if (!user) return res.status(404).json({ error: 'Benutzer nicht gefunden' });
         res.json(user.toJSON());
-    } catch (err) {
+    } catch {
         res.status(401).json({ error: 'Ungültiger Token' });
     }
 });

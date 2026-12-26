@@ -35,8 +35,20 @@ export default createCrudRouter(Order, 'orders', {
         // Security: filter fields based on project-specific config (prevent arbitrary data injection)
         if (data.project) {
             const project = await Project.findOne({ slug: data.project }).select('orderFormConfig').lean();
-            const configName = project?.orderFormConfig || 'order';
-            const config = loadConfig(configName) || loadConfig('order');
+            if (!project) {
+                const err = new mongoose.Error.ValidationError(null);
+                err.addError('project', new mongoose.Error.ValidatorError({
+                    message: `Das Projekt "${data.project}" wurde nicht gefunden.`
+                }));
+                throw err;
+            }
+            const configName = project.orderFormConfig || 'order';
+            const config = loadConfig(configName);
+            if (!config) {
+                const err = new Error(`Bestellformular-Konfiguration "${configName}" nicht gefunden.`);
+                err.status = 500;
+                throw err;
+            }
             const allowedFields = getConfigFieldNames(config);
             if (allowedFields) {
                 // Always allow 'project' (set by frontend) and 'selectedAddons' (set by OfferingSelector)

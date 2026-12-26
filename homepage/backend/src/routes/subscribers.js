@@ -3,6 +3,7 @@ import Subscriber from '../models/Subscriber.js';
 import MailTemplate from '../models/MailTemplate.js';
 import { sendMail, resolveMailAccount } from '../utils/mailService.js';
 import { renderTemplate } from '../utils/mailTemplateEngine.js';
+import { escapeHtml } from '../utils/sanitize.js';
 
 const router = createCrudRouter(Subscriber, 'subscribers', {
     disableRoutes: ['create'],
@@ -89,10 +90,10 @@ router.post('/', async (req, res, next) => {
                 : `
                     <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto; padding: 24px;">
                         <h2 style="color: #2E5641;">Anmeldung bestätigen</h2>
-                        <p>Hallo${subscriber.name ? ` ${subscriber.name}` : ''},</p>
+                        <p>Hallo${subscriber.name ? ` ${escapeHtml(subscriber.name)}` : ''},</p>
                         <p>bitte bestätige deine Newsletter-Anmeldung mit einem Klick auf den folgenden Link:</p>
                         <p style="margin: 24px 0;">
-                            <a href="${confirmUrl}" style="background: #2E5641; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block;">
+                            <a href="${escapeHtml(confirmUrl)}" style="background: #2E5641; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block;">
                                 ✅ Anmeldung bestätigen
                             </a>
                         </p>

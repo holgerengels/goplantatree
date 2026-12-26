@@ -31,11 +31,10 @@ const offeringSchema = new mongoose.Schema({
 });
 
 // Auto-derive slug from name if not set
-offeringSchema.pre('validate', function(next) {
+offeringSchema.pre('validate', function () {
     if (!this.slug && this.name) {
         this.slug = slugify(this.name);
     }
-    next();
 });
 
 offeringSchema.index({ project: 1, sortOrder: 1 });

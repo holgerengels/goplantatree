@@ -14,11 +14,10 @@ const userSchema = new mongoose.Schema({
 });
 
 // Hash password before save
-userSchema.pre('save', async function (next) {
+userSchema.pre('save', async function () {
     if (this.isModified('passwordHash')) {
         this.passwordHash = await bcrypt.hash(this.passwordHash, 10);
     }
-    next();
 });
 
 // Compare password method
@@ -26,10 +25,14 @@ userSchema.methods.comparePassword = async function (password) {
     return bcrypt.compare(password, this.passwordHash);
 };
 
-// Never return password hash in JSON
+// Never return password hash or raw API key in JSON
 userSchema.set('toJSON', {
     transform: (doc, ret) => {
         delete ret.passwordHash;
+        if (ret.apiKey) {
+            ret.hasApiKey = true;
+            delete ret.apiKey;
+        }
         return ret;
     }
 });

@@ -68,8 +68,8 @@ describe('Media API (Soft Refs)', () => {
         });
     });
 
-    describe('GET /api/v1/media/:id/file (backward compat)', () => {
-        it('should still serve media by ObjectId', async () => {
+    describe('GET /api/v1/media/:id/file', () => {
+        it('should serve media by ObjectId', async () => {
             const media = await createMedia({ slug: 'compat' });
             const res = await request(app).get(`/api/v1/media/${media._id}/file`);
             expect(res.statusCode).toBe(200);

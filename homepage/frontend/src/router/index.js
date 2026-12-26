@@ -134,12 +134,6 @@ const routes = [
         meta: { requiresAuth: true }
     },
 
-    // Legacy redirects for detail views
-    {
-        path: '/post/:id',
-        redirect: to => `/blog/${to.params.id}`
-    },
-
     // Pflanzblog detail (resolves post of type pflanzung)
     {
         path: '/pflanzblog/:id',

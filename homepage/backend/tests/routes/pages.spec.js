@@ -56,14 +56,18 @@ describe('Pages API', () => {
             expect(res.statusCode).toBe(404);
         });
 
-        it('should still return unpublished page by direct slug (for admin preview)', async () => {
+        it('should hide unpublished page by direct slug from public, while allowing admin preview', async () => {
             await Page.create({ title: 'Secret', slug: 'secret', published: false });
 
-            // Detail by slug does not filter by published — this is intentional
-            // for admin preview. The list endpoint already filters.
-            const res = await request(app).get('/api/v1/pages/secret');
-            expect(res.statusCode).toBe(200);
-            expect(res.body.title).toBe('Secret');
+            const publicRes = await request(app).get('/api/v1/pages/secret');
+            expect(publicRes.statusCode).toBe(404);
+
+            const adminToken = generateToken({ pages: { read: 'all' } });
+            const adminRes = await request(app)
+                .get('/api/v1/pages/secret')
+                .set('Authorization', `Bearer ${adminToken}`);
+            expect(adminRes.statusCode).toBe(200);
+            expect(adminRes.body.title).toBe('Secret');
         });
     });
 

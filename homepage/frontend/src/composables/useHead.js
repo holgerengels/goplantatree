@@ -66,6 +66,9 @@ export function useHead(getData) {
 
         // Standard meta
         ensureMeta('name', 'description').setAttribute('content', description);
+        if (data.robots) {
+            ensureMeta('name', 'robots').setAttribute('content', data.robots);
+        }
 
         // Open Graph
         ensureMeta('property', 'og:title').setAttribute('content', fullTitle);

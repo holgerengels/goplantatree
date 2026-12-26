@@ -24,11 +24,10 @@ const subscriberSchema = new mongoose.Schema({
 subscriberSchema.index({ project: 1, email: 1 }, { unique: true });
 
 // Generate confirm token before save
-subscriberSchema.pre('save', function (next) {
+subscriberSchema.pre('save', function () {
     if (!this.confirmToken) {
         this.confirmToken = crypto.randomBytes(32).toString('hex');
     }
-    next();
 });
 
 /**

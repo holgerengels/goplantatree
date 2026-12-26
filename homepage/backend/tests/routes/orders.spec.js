@@ -154,6 +154,21 @@ describe('Orders API (Soft Refs + Denormalization)', () => {
             expect(res.statusCode).toBe(400);
         });
 
+        it('should reject unknown project slug instead of falling back to default config', async () => {
+            const res = await request(app)
+                .post('/api/v1/orders')
+                .send({
+                    project: 'unknown-project',
+                    name: 'Ghost Project',
+                    email: 'ghostproj@test.de',
+                    street: 'Str 1', zip: '12345', city: 'Stadt',
+                    quantity: 1, agb: true
+                });
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toContain('nicht gefunden');
+        });
+
         it('should create order without offering', async () => {
             const res = await request(app)
                 .post('/api/v1/orders')

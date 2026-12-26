@@ -15,8 +15,9 @@ export const errorHandler = (err, req, res, next) => {
     console.error(`\x1b[${status >= 500 ? '31' : '33'}m[${level}]\x1b[0m ${req.method} ${req.originalUrl} - ${err.message}`);
     if (status >= 500 && err.stack) console.error(err.stack);
     
-    res.status(err.status || 500).json({
-        error: err.message || 'Interner Serverfehler',
+    const isInternalProdError = status >= 500 && process.env.NODE_ENV === 'production';
+    res.status(status).json({
+        error: isInternalProdError ? 'Interner Serverfehler' : (err.message || 'Interner Serverfehler'),
         ...(err.suggestion && { suggestion: err.suggestion }),
         ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
     });

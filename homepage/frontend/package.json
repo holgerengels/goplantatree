@@ -17,7 +17,6 @@
     "@tiptap/pm": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
     "@tiptap/vue-3": "^3.35.2",
-    "@vueup/vue-quill": "^1.5.5",
     "lucide-vue-next": "^1.0.0",
     "pinia": "^2.3.1",
     "vue": "^3.5.47",
@@ -29,5 +28,9 @@
     "jsdom": "^29.1.1",
     "vite": "^8.4.4",
     "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "dompurify": "^3.5.1",
+    "parse5": "^8.1.1"
   }
 }

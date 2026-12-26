@@ -19,11 +19,10 @@ const permissionProfileSchema = new mongoose.Schema({
 });
 
 // Auto-generate slug from name before save
-permissionProfileSchema.pre('save', function (next) {
+permissionProfileSchema.pre('save', function () {
     if (this.isModified('name') || !this.slug) {
         this.slug = slugify(this.name);
     }
-    next();
 });
 
 export default mongoose.model('PermissionProfile', permissionProfileSchema);

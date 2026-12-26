@@ -1,19 +1,73 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { join, dirname, extname } from 'path';
-import { fileURLToPath } from 'url';
-import fs from 'fs';
+import { extname } from 'path';
 import { auth, requirePermission } from '../middleware/auth.js';
 import Media from '../models/Media.js';
 import { findReferences } from '../utils/refIntegrity.js';
 import sizeOf from 'image-size';
 import { slugify } from '../utils/slugify.js';
+import { generateVariants } from '../utils/imageVariants.js';
+import { escapeRegex } from '../utils/sanitize.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const UPLOADS_DIR = join(__dirname, '..', '..', 'uploads');
+const SAFE_INLINE_MIMES = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'image/avif',
+    'video/mp4',
+    'video/webm',
+    'audio/mpeg',
+    'audio/ogg',
+    'application/pdf'
+]);
 
-if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+const FORBIDDEN_UPLOAD_MIMES = new Set([
+    'text/html',
+    'application/xhtml+xml',
+    'text/javascript',
+    'application/javascript'
+]);
+
+export function sendMediaResponse(res, buffer, mimeType, cacheControl = 'public, max-age=86400, must-revalidate') {
+    const cleanMime = (mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', cacheControl);
+
+    if (FORBIDDEN_UPLOAD_MIMES.has(cleanMime)) {
+        res.set('Content-Type', 'text/plain; charset=utf-8');
+        res.set('Content-Disposition', 'attachment');
+        res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+        return res.send(buffer);
+    }
+
+    if (!SAFE_INLINE_MIMES.has(cleanMime)) {
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
+
+    res.set('Content-Type', mimeType || 'application/octet-stream');
+    return res.send(buffer);
+}
+
+const PUBLIC_MEDIA_INFO_FIELDS = 'filename slug title author authorLink license licenseLink sourceLink url mimeType format width height';
+
+function buildMediaFileSelect(variant) {
+    if (variant && typeof variant === 'string' && /^[a-z]+$/.test(variant)) {
+        return `data mimeType variants.${variant}`;
+    }
+    return 'data mimeType';
+}
+
+function serveMediaDocument(media, variant, res) {
+    if (!media) return res.status(404).send('Not found');
+
+    if (variant && typeof variant === 'string' && /^[a-z]+$/.test(variant) && media.variants?.get(variant)) {
+        const v = media.variants.get(variant);
+        return sendMediaResponse(res, v.data, v.mimeType);
+    }
+
+    if (!media.data) return res.status(404).send('Not found');
+    return sendMediaResponse(res, media.data, media.mimeType);
 }
 
 const storage = multer.memoryStorage();
@@ -48,16 +102,17 @@ router.get('/', auth, requirePermission('media', 'read'), async (req, res) => {
         if (req.permissionScope === 'own') {
             filter.project = req.user.project;
         }
-        if (search) {
+        if (search && typeof search === 'string') {
+            const regex = new RegExp(escapeRegex(search), 'i');
             filter.$or = [
-                { title: new RegExp(search, 'i') },
-                { originalName: new RegExp(search, 'i') },
-                { slug: new RegExp(search, 'i') }
+                { title: regex },
+                { originalName: regex },
+                { slug: regex }
             ];
         }
 
         let sortObj = { createdAt: -1 };
-        if (req.query.sort) {
+        if (req.query.sort && typeof req.query.sort === 'string' && !req.query.sort.startsWith('$')) {
             const dir = req.query.sortDir === 'desc' ? -1 : 1;
             sortObj = { [req.query.sort]: dir };
         }
@@ -88,25 +143,9 @@ router.get('/:id', auth, requirePermission('media', 'read'), async (req, res) =>
 router.get('/by-slug/:slug/file', async (req, res) => {
     try {
         const variant = req.query.v;
-        let fields = 'slug data mimeType';
-        if (variant) fields += ` variants.${variant}`;
-
-        const media = await Media.findOne({ slug: req.params.slug }).select(fields);
-        if (!media) return res.status(404).send('Not found');
-
-        // Serve variant if requested and available
-        if (variant && media.variants?.get(variant)) {
-            const v = media.variants.get(variant);
-            res.set('Content-Type', v.mimeType);
-            res.set('Cache-Control', 'public, max-age=86400, must-revalidate');
-            return res.send(v.data);
-        }
-
-        if (!media.data) return res.status(404).send('Not found');
-        res.set('Content-Type', media.mimeType);
-        res.set('Cache-Control', 'public, max-age=86400, must-revalidate');
-        res.send(media.data);
-    } catch (err) {
+        const media = await Media.findOne({ slug: req.params.slug }).select(buildMediaFileSelect(variant));
+        return serveMediaDocument(media, variant, res);
+    } catch {
         res.status(500).send('Server error');
     }
 });
@@ -114,7 +153,7 @@ router.get('/by-slug/:slug/file', async (req, res) => {
 // GET /api/v1/media/by-slug/:slug/info — Public: Get media metadata by slug
 router.get('/by-slug/:slug/info', async (req, res) => {
     try {
-        const media = await Media.findOne({ slug: req.params.slug }).select('filename slug title author authorLink license licenseLink url mimeType format width height');
+        const media = await Media.findOne({ slug: req.params.slug }).select(PUBLIC_MEDIA_INFO_FIELDS);
         if (!media) return res.status(404).json({ error: 'Medium nicht gefunden' });
         res.json(media);
     } catch (err) {
@@ -122,29 +161,13 @@ router.get('/by-slug/:slug/info', async (req, res) => {
     }
 });
 
-// GET /api/v1/media/:id/file — Public: Serve media file from MongoDB
+// GET /api/v1/media/:id/file — Public: Serve media file by ObjectId (referenced by media.url)
 router.get('/:id/file', async (req, res) => {
     try {
         const variant = req.query.v;
-        let fields = 'data mimeType';
-        if (variant) fields += ` variants.${variant}`;
-
-        const media = await Media.findById(req.params.id).select(fields);
-        if (!media) return res.status(404).send('Not found');
-
-        // Serve variant if requested and available
-        if (variant && media.variants?.get(variant)) {
-            const v = media.variants.get(variant);
-            res.set('Content-Type', v.mimeType);
-            res.set('Cache-Control', 'public, max-age=86400, must-revalidate');
-            return res.send(v.data);
-        }
-
-        if (!media.data) return res.status(404).send('Not found');
-        res.set('Content-Type', media.mimeType);
-        res.set('Cache-Control', 'public, max-age=86400, must-revalidate');
-        res.send(media.data);
-    } catch (err) {
+        const media = await Media.findById(req.params.id).select(buildMediaFileSelect(variant));
+        return serveMediaDocument(media, variant, res);
+    } catch {
         res.status(500).send('Server error');
     }
 });
@@ -152,7 +175,7 @@ router.get('/:id/file', async (req, res) => {
 // GET /api/v1/media/:id/info — Public: Get basic media metadata
 router.get('/:id/info', async (req, res) => {
     try {
-        const media = await Media.findById(req.params.id).select('filename title author authorLink license licenseLink url mimeType format width height');
+        const media = await Media.findById(req.params.id).select(PUBLIC_MEDIA_INFO_FIELDS);
         if (!media) return res.status(404).json({ error: 'Medium nicht gefunden' });
         res.json(media);
     } catch (err) {
@@ -210,6 +233,9 @@ function extractDimensionsAndFormat(buffer) {
 router.post('/', auth, requirePermission('media', 'create'), upload.single('file'), async (req, res) => {
     try {
         if (!req.file && !req.body.url) return res.status(400).json({ error: 'Keine Datei oder URL angegeben' });
+        if (req.file && FORBIDDEN_UPLOAD_MIMES.has((req.file.mimetype || '').toLowerCase())) {
+            return res.status(400).json({ error: 'Dieser Dateityp ist aus Sicherheitsgründen nicht erlaubt.' });
+        }
 
         let width, height, format = 'unknown';
         if (req.file && req.file.mimetype.startsWith('image/')) {
@@ -310,6 +336,9 @@ router.put('/:id', auth, requirePermission('media', 'update'), upload.single('fi
 
         // Replace file if a new one was uploaded
         if (req.file) {
+            if (FORBIDDEN_UPLOAD_MIMES.has((req.file.mimetype || '').toLowerCase())) {
+                return res.status(400).json({ error: 'Dieser Dateityp ist aus Sicherheitsgründen nicht erlaubt.' });
+            }
             media.data = req.file.buffer;
             media.mimeType = req.file.mimetype;
             media.size = req.file.size;

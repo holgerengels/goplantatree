@@ -25,6 +25,7 @@ const handleResponse = async (res, errorMsg) => {
     if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         const err = new Error(data.error || errorMsg);
+        err.status = res.status;
         if (data.suggestion) {
             err.suggestion = data.suggestion;
         }
@@ -47,7 +48,9 @@ export const api = {
         });
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
-            throw new Error(data.error || 'Fehler beim Herunterladen');
+            const err = new Error(data.error || 'Fehler beim Herunterladen');
+            err.status = res.status;
+            throw err;
         }
         return res.blob();
     },

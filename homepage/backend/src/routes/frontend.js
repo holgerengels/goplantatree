@@ -4,8 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import Project from '../models/Project.js';
 import Page from '../models/Page.js';
-import Media from '../models/Media.js';
 import { loadPublicEntities } from '../utils/configLoader.js';
+import { escapeHtml } from '../utils/sanitize.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +35,8 @@ const getIndexHtml = async () => {
 
 const SITE_NAME = 'Go Plant A Tree';
 const DEFAULT_DESC = 'Es gibt noch so viel Platz für Bäume. Es muss sie nur jemand pflanzen!';
+
+const getCanonicalBaseUrl = () => (process.env.SITE_URL || 'https://goplantatree.org').replace(/\/$/, '');
 
 // Helper to resolve media URL
 const getMediaUrl = async (imageSlug, variant = 'medium') => {
@@ -81,7 +83,10 @@ router.get('*', async (req, res, next) => {
         try {
             html = await getIndexHtml();
         } catch (err) {
-            // Fallback if index.html is missing (e.g., local dev before build)
+            if (process.env.NODE_ENV === 'production') {
+                return next(err);
+            }
+            // Local dev / test hint before frontend build exists
             return res.send(`<!DOCTYPE html><html><head><title>${SITE_NAME}</title></head><body><h1>Frontend not built yet. Please run npm run build in frontend.</h1></body></html>`);
         }
 
@@ -131,39 +136,37 @@ router.get('*', async (req, res, next) => {
              title = `Login — ${SITE_NAME}`;
         }
 
-        // Resolve absolute image URL for OG tags
+        // Resolve absolute image URL for OG tags using configured SITE_URL
+        const baseUrl = getCanonicalBaseUrl();
         let absoluteImage = null;
         if (image) {
             const mediaUrl = await getMediaUrl(image);
             if (mediaUrl) {
-                // Determine base URL, considering potential proxies
-                const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-                const host = req.headers['host'];
-                const baseUrl = `${protocol}://${host}`;
                 absoluteImage = mediaUrl.startsWith('http') ? mediaUrl : `${baseUrl}${mediaUrl}`;
             }
         }
 
-        // Generate meta tags
-        // Determine base URL for OG URL
-        const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-        const host = req.headers['host'];
-        const fullUrl = `${protocol}://${host}${req.originalUrl}`;
+        // Generate properly HTML-escaped meta tags
+        const fullUrl = `${baseUrl}${req.path}`;
+        const safeTitle = escapeHtml(title);
+        const safeDesc = escapeHtml(description);
+        const safeFullUrl = escapeHtml(fullUrl);
+        const safeImage = absoluteImage ? escapeHtml(absoluteImage) : null;
         
         const metaTags = `
-            ${absoluteImage ? `<link rel="preload" as="image" href="${absoluteImage}" />` : ''}
-            <meta name="description" content="${description}" />
-            <meta property="og:title" content="${title}" />
-            <meta property="og:description" content="${description}" />
+            ${safeImage ? `<link rel="preload" as="image" href="${safeImage}" />` : ''}
+            <meta name="description" content="${safeDesc}" />
+            <meta property="og:title" content="${safeTitle}" />
+            <meta property="og:description" content="${safeDesc}" />
             <meta property="og:type" content="website" />
-            <meta property="og:url" content="${fullUrl}" />
-            <meta property="og:site_name" content="${SITE_NAME}" />
-            ${absoluteImage ? `<meta property="og:image" content="${absoluteImage}" />` : ''}
-            <meta name="twitter:card" content="${absoluteImage ? 'summary_large_image' : 'summary'}" />
-            <meta name="twitter:title" content="${title}" />
-            <meta name="twitter:description" content="${description}" />
-            ${absoluteImage ? `<meta name="twitter:image" content="${absoluteImage}" />` : ''}
-            <title>${title}</title>
+            <meta property="og:url" content="${safeFullUrl}" />
+            <meta property="og:site_name" content="${escapeHtml(SITE_NAME)}" />
+            ${safeImage ? `<meta property="og:image" content="${safeImage}" />` : ''}
+            <meta name="twitter:card" content="${safeImage ? 'summary_large_image' : 'summary'}" />
+            <meta name="twitter:title" content="${safeTitle}" />
+            <meta name="twitter:description" content="${safeDesc}" />
+            ${safeImage ? `<meta name="twitter:image" content="${safeImage}" />` : ''}
+            <title>${safeTitle}</title>
         `;
 
         // Inject into <head>

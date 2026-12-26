@@ -27,11 +27,10 @@ const treeSchema = new mongoose.Schema({
 });
 
 // Auto-derive slug from name if not set
-treeSchema.pre('validate', function(next) {
+treeSchema.pre('validate', function () {
     if (!this.slug && this.name) {
         this.slug = slugify(this.name);
     }
-    next();
 });
 
 export default mongoose.model('Tree', treeSchema);

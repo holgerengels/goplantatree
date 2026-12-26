@@ -7,12 +7,34 @@ import MailTemplate from '../models/MailTemplate.js';
 import { sendMail, verifyConnection, getAccountKeys, getRateLimitConfig, getTransporter, getAccountConfig, resolveMailAccount } from '../utils/mailService.js';
 import { checkBounces } from '../utils/bounceChecker.js';
 import { renderTemplate, buildSubscriberVariables } from '../utils/mailTemplateEngine.js';
+import { escapeHtml, escapeRegex } from '../utils/sanitize.js';
 import { auth, requirePermission } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // All mail routes require admin authentication
 router.use(auth, requirePermission('mail', 'read'));
+
+/**
+ * Resolve enforced project scope when user has project-scoped ('own') mail permission.
+ * Returns { isOwn: false, project: null } for 'all', or { isOwn: true, project } (throws 403 if no project).
+ */
+function resolveMailScope(req) {
+    if (req.permissionScope !== 'own') {
+        return { isOwn: false, project: null };
+    }
+    const project = req.user?.project;
+    if (!project) {
+        const err = new Error('Keine Projektzuordnung für Mail-Berechtigung vorhanden.');
+        err.status = 403;
+        throw err;
+    }
+    return { isOwn: true, project };
+}
+
+function resolveScopedAccount(scope) {
+    return resolveMailAccount(scope.project);
+}
 
 // Track which campaigns are actively being processed in this process
 const runningCampaigns = new Set();
@@ -32,8 +54,16 @@ function generateCampaignId() {
  * GET /api/v1/mail/accounts
  * List available mail accounts.
  */
-router.get('/accounts', (req, res) => {
-    res.json(getAccountKeys());
+router.get('/accounts', (req, res, next) => {
+    try {
+        const scope = resolveMailScope(req);
+        if (scope.isOwn) {
+            return res.json([resolveScopedAccount(scope)]);
+        }
+        res.json(getAccountKeys());
+    } catch (err) {
+        next(err);
+    }
 });
 
 /**
@@ -43,12 +73,19 @@ router.get('/accounts', (req, res) => {
  */
 router.get('/log', async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const filter = {};
-        if (req.query.project) filter.project = req.query.project;
-        if (req.query.status) filter.status = req.query.status;
-        if (req.query.to) filter.to = { $regex: req.query.to, $options: 'i' };
-        if (req.query.template) filter.template = req.query.template;
-        if (req.query.campaignId) filter.campaignId = req.query.campaignId;
+        if (scope.isOwn) {
+            filter.project = scope.project;
+        } else if (typeof req.query.project === 'string' && req.query.project) {
+            filter.project = req.query.project;
+        }
+        if (typeof req.query.status === 'string' && req.query.status) filter.status = req.query.status;
+        if (typeof req.query.to === 'string' && req.query.to) {
+            filter.to = { $regex: escapeRegex(req.query.to), $options: 'i' };
+        }
+        if (typeof req.query.template === 'string' && req.query.template) filter.template = req.query.template;
+        if (typeof req.query.campaignId === 'string' && req.query.campaignId) filter.campaignId = req.query.campaignId;
 
         const limit = Math.min(parseInt(req.query.limit) || 50, 200);
         const skip = parseInt(req.query.skip) || 0;
@@ -74,8 +111,13 @@ router.get('/log', async (req, res, next) => {
  */
 router.get('/stats', async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const filter = {};
-        if (req.query.project) filter.project = req.query.project;
+        if (scope.isOwn) {
+            filter.project = scope.project;
+        } else if (typeof req.query.project === 'string' && req.query.project) {
+            filter.project = req.query.project;
+        }
 
         const stats = await MailLog.aggregate([
             { $match: filter },
@@ -97,23 +139,29 @@ router.get('/stats', async (req, res, next) => {
  */
 router.post('/test', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const { account, to } = req.body;
-        if (!account || !to) {
+        if (!account || !to || typeof account !== 'string' || typeof to !== 'string') {
             return res.status(400).json({ error: 'account und to sind Pflichtfelder' });
         }
+        if (scope.isOwn && account !== resolveScopedAccount(scope)) {
+            return res.status(403).json({ error: 'Keine Berechtigung für dieses Mail-Konto' });
+        }
 
+        const safeAccount = escapeHtml(account);
         const logEntry = await sendMail(account, {
             to,
             subject: '🌳 Go Plant A Tree — Test-Mail',
             html: `
                 <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto; padding: 24px;">
                     <h2 style="color: #2E5641;">✅ Mail-System funktioniert!</h2>
-                    <p>Diese Test-Mail wurde erfolgreich über das Konto <strong>${account}</strong> versendet.</p>
+                    <p>Diese Test-Mail wurde erfolgreich über das Konto <strong>${safeAccount}</strong> versendet.</p>
                     <p style="color: #888; font-size: 12px;">Gesendet am ${new Date().toLocaleString('de-DE')}</p>
                 </div>
             `,
             text: `Go Plant A Tree — Test-Mail\n\nMail-System funktioniert! Gesendet über Konto: ${account}`,
-            template: 'test'
+            template: 'test',
+            projectId: scope.isOwn ? scope.project : null
         });
 
         res.json({ success: logEntry.status === 'sent', log: logEntry });
@@ -128,6 +176,10 @@ router.post('/test', requirePermission('mail', 'create'), async (req, res, next)
  */
 router.post('/verify/:account', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
+        if (scope.isOwn && req.params.account !== resolveScopedAccount(scope)) {
+            return res.status(403).json({ error: 'Keine Berechtigung für dieses Mail-Konto' });
+        }
         await verifyConnection(req.params.account);
         res.json({ success: true, message: `SMTP-Verbindung zu ${req.params.account} OK` });
     } catch (err) {
@@ -141,6 +193,10 @@ router.post('/verify/:account', requirePermission('mail', 'create'), async (req,
  */
 router.post('/check-bounces/:account', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
+        if (scope.isOwn && req.params.account !== resolveScopedAccount(scope)) {
+            return res.status(403).json({ error: 'Keine Berechtigung für dieses Mail-Konto' });
+        }
         const result = await checkBounces(req.params.account);
         res.json(result);
     } catch (err) {
@@ -154,7 +210,8 @@ router.post('/check-bounces/:account', requirePermission('mail', 'create'), asyn
  */
 router.post('/check-bounces', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
-        const accounts = getAccountKeys();
+        const scope = resolveMailScope(req);
+        const accounts = scope.isOwn ? [resolveScopedAccount(scope)] : getAccountKeys();
         const combined = { checked: 0, bounced: 0, details: [] };
         const errors = [];
 
@@ -188,8 +245,13 @@ router.post('/check-bounces', requirePermission('mail', 'create'), async (req, r
  */
 router.post('/resend-failed', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const filter = { status: 'failed', template: 'order-confirm' };
-        if (req.query.project) filter.project = req.query.project;
+        if (scope.isOwn) {
+            filter.project = scope.project;
+        } else if (typeof req.query.project === 'string' && req.query.project) {
+            filter.project = req.query.project;
+        }
 
         const failedLogs = await MailLog.find(filter).lean();
         if (failedLogs.length === 0) {
@@ -425,11 +487,16 @@ function sendMailDirect(accountKey, options) {
  */
 router.post('/send-newsletter', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
-        const { account, project, topic, excludeTopic, subject, html, text } = req.body;
+        const scope = resolveMailScope(req);
+        const { account, topic, excludeTopic, subject, html, text } = req.body;
+        const project = scope.isOwn ? scope.project : req.body.project;
 
         // Validate required fields
         if (!account || !subject || !html) {
             return res.status(400).json({ error: 'account, subject und html sind Pflichtfelder.' });
+        }
+        if (scope.isOwn && account !== resolveScopedAccount(scope)) {
+            return res.status(403).json({ error: 'Keine Berechtigung für dieses Mail-Konto.' });
         }
 
         // Build subscriber query: confirmed AND NOT bounced/unsubscribed
@@ -524,7 +591,9 @@ router.post('/send-newsletter', requirePermission('mail', 'create'), async (req,
  */
 router.get('/campaigns', async (req, res, next) => {
     try {
-        const campaigns = await Campaign.find()
+        const scope = resolveMailScope(req);
+        const campaignFilter = scope.isOwn ? { project: scope.project } : {};
+        const campaigns = await Campaign.find(campaignFilter)
             .sort({ createdAt: -1 })
             .limit(20)
             .lean();
@@ -559,8 +628,10 @@ router.get('/campaigns', async (req, res, next) => {
  */
 router.get('/campaigns/:id', async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const campaignId = req.params.id;
-        const campaign = await Campaign.findOne({ campaignId }).lean();
+        const query = scope.isOwn ? { campaignId, project: scope.project } : { campaignId };
+        const campaign = await Campaign.findOne(query).lean();
 
         if (!campaign) {
             return res.status(404).json({ error: 'Campaign nicht gefunden.' });
@@ -593,6 +664,7 @@ router.get('/campaigns/:id', async (req, res, next) => {
  */
 router.post('/campaigns/:id/resume', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const campaignId = req.params.id;
 
         // Check if campaign is already running in this process
@@ -600,7 +672,8 @@ router.post('/campaigns/:id/resume', requirePermission('mail', 'create'), async 
             return res.status(409).json({ error: 'Campaign läuft bereits.' });
         }
 
-        const campaign = await Campaign.findOne({ campaignId });
+        const query = scope.isOwn ? { campaignId, project: scope.project } : { campaignId };
+        const campaign = await Campaign.findOne(query);
         if (!campaign) {
             return res.status(404).json({ error: 'Campaign nicht gefunden.' });
         }
@@ -636,12 +709,15 @@ router.post('/campaigns/:id/resume', requirePermission('mail', 'create'), async 
  */
 router.post('/campaigns/:id/abort', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const campaignId = req.params.id;
+        const query = {
+            campaignId,
+            status: { $in: ['sending', 'rate-limited', 'starting'] },
+            ...(scope.isOwn ? { project: scope.project } : {})
+        };
 
-        const result = await Campaign.updateOne(
-            { campaignId, status: { $in: ['sending', 'rate-limited', 'starting'] } },
-            { status: 'aborted' }
-        );
+        const result = await Campaign.updateOne(query, { status: 'aborted' });
 
         if (result.matchedCount === 0) {
             return res.status(404).json({ error: 'Keine laufende Campaign mit dieser ID.' });
@@ -660,6 +736,7 @@ router.post('/campaigns/:id/abort', requirePermission('mail', 'create'), async (
  */
 router.delete('/campaigns/:id', requirePermission('mail', 'create'), async (req, res, next) => {
     try {
+        const scope = resolveMailScope(req);
         const campaignId = req.params.id;
 
         // Don't allow deleting running campaigns
@@ -667,7 +744,8 @@ router.delete('/campaigns/:id', requirePermission('mail', 'create'), async (req,
             return res.status(409).json({ error: 'Campaign läuft noch und kann nicht gelöscht werden.' });
         }
 
-        const campaign = await Campaign.findOne({ campaignId });
+        const query = scope.isOwn ? { campaignId, project: scope.project } : { campaignId };
+        const campaign = await Campaign.findOne(query);
         if (!campaign) {
             return res.status(404).json({ error: 'Campaign nicht gefunden.' });
         }

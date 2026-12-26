@@ -40,6 +40,14 @@ describe('GuestEdit API (/api/v1/guest-edit)', () => {
             expect(res.body.error).toContain('E-Mail');
         });
 
+        it('should reject invalid post type instead of falling back', async () => {
+            const res = await request(app)
+                .post('/api/v1/guest-edit/submit/posts')
+                .send({ author: 'Erika', email: 'erika@example.com', title: 'Mein Baum', type: 'ungueltig' });
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toContain('Ungültiger Beitragstyp');
+        });
+
         it('should create an unpublished Post and a GuestEdit record and send confirmation mail', async () => {
             const res = await request(app)
                 .post('/api/v1/guest-edit/submit/posts')

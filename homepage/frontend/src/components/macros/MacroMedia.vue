@@ -47,11 +47,6 @@ const captionHtml = computed(() => {
     return media.value ? buildCaption(media.value) : '';
 });
 
-const mediaUrl = computed(() => {
-    if (!media.value) return '';
-    return media.value.url || `/api/v1/media/${media.value._id}/file`;
-});
-
 onMounted(async () => {
     if (!props.id) return;
     try {

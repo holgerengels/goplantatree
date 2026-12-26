@@ -177,7 +177,9 @@ describe('ContentPage.vue Hero Integration', () => {
                 };
             }
             if (url === '/pages/detail-pflanzblog') {
-                throw new Error('Not found');
+                const err = new Error('Not found');
+                err.status = 404;
+                throw err;
             }
             if (url === '/pages/detail-blog') {
                 return {
@@ -214,5 +216,57 @@ describe('ContentPage.vue Hero Integration', () => {
         expect(api.get).toHaveBeenCalledWith('/pages/detail-pflanzblog');
         expect(api.get).toHaveBeenCalledWith('/pages/detail-blog');
         expect(wrapper.text()).toContain('Detail: <p>Gepflanzt</p>');
+    });
+
+    it('does not mask 500 server errors when loading templateSlug', async () => {
+        api.get.mockImplementation(async (url) => {
+            if (url === '/config/entities') {
+                return [{ configName: 'post', slug: 'blog', label: { singular: 'Beitrag' } }];
+            }
+            if (url === '/config/post') {
+                return {
+                    entity: 'post',
+                    slug: 'blog',
+                    api: '/api/v1/posts',
+                    fields: [{ name: 'content', type: 'RichText' }],
+                    public: {}
+                };
+            }
+            if (url === '/posts/mein-baum') {
+                return {
+                    title: 'Mein Baum',
+                    type: 'pflanzung',
+                    content: '<p>Gepflanzt</p>'
+                };
+            }
+            if (url === '/pages/detail-pflanzblog') {
+                const err = new Error('Interner Serverfehler');
+                err.status = 500;
+                throw err;
+            }
+            throw new Error(`Unexpected url: ${url}`);
+        });
+
+        const wrapper = mount(ContentPage, {
+            props: {
+                entity: 'blog',
+                id: 'mein-baum',
+                templateSlug: 'detail-pflanzblog'
+            },
+            global: {
+                plugins: [pinia],
+                stubs: {
+                    HeroSection: true,
+                    DynamicContent: true,
+                    SectionNav: true
+                }
+            }
+        });
+
+        await flushPromises();
+
+        expect(api.get).not.toHaveBeenCalledWith('/pages/detail-blog');
+        expect(wrapper.text()).toContain('Interner Serverfehler');
+        expect(wrapper.text()).not.toContain('Beitrag nicht gefunden');
     });
 });

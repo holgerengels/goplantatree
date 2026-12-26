@@ -1,12 +1,11 @@
 import express from 'express';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
 import dotenv from 'dotenv';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 import connectDB from './src/config/db.js';
 import { logger, errorHandler } from './src/middleware/logger.js';
-import Media from './src/models/Media.js';
+import { sanitizeMongoInput } from './src/utils/sanitize.js';
 
 // Routes
 import authRoutes from './src/routes/auth.js';
@@ -31,27 +30,78 @@ import frontendRoutes from './src/routes/frontend.js';
 
 dotenv.config();
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+if (process.env.NODE_ENV !== 'test') {
+    if (!process.env.JWT_SECRET) {
+        console.error('FATAL: JWT_SECRET environment variable is required.');
+        process.exit(1);
+    }
+    if (!process.env.MONGODB_URI) {
+        console.error('FATAL: MONGODB_URI environment variable is required.');
+        process.exit(1);
+    }
+    if (process.env.JWT_SECRET.length < 32) {
+        console.warn('[Security] WARNING: JWT_SECRET should be at least 32 characters long.');
+    }
+}
+
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 // Trust first proxy (nginx in same container)
 app.set('trust proxy', 1);
 
-// Middleware
-app.use(cors());
+// Security Headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, HSTS, etc.)
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
+}));
+
+// Restrict CORS to configured site origin (+ localhost in non-production)
+const configuredSiteUrl = (process.env.SITE_URL || 'https://goplantatree.org').replace(/\/$/, '');
+const allowedOrigins = new Set([
+    configuredSiteUrl,
+    configuredSiteUrl.replace('://', '://www.')
+]);
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+        if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+            return callback(null, true);
+        }
+        return callback(null, false);
+    }
+}));
+
 app.use(express.json({ limit: '10mb' }));
+
+app.use((req, _res, next) => {
+    sanitizeMongoInput(req.body);
+    sanitizeMongoInput(req.query);
+    sanitizeMongoInput(req.params);
+    next();
+});
+
 app.use(logger);
 
-// Rate limiting for public form submissions (disabled in test)
-const isTest = process.env.NODE_ENV === 'test';
+// Rate limiting for authentication and public endpoints (disabled in test unless explicitly enabled)
+const shouldSkipRateLimit = () => process.env.NODE_ENV === 'test' && process.env.FORCE_RATE_LIMIT_TEST !== 'true';
+
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: { error: 'Zu viele Anmeldeversuche. Bitte versuche es in 15 Minuten erneut.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: shouldSkipRateLimit
+});
 const subscribeLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 5,
     message: { error: 'Zu viele Anmeldeversuche. Bitte versuche es später erneut.' },
     standardHeaders: true,
     legacyHeaders: false,
-    skip: () => isTest
+    skip: shouldSkipRateLimit
 });
 const orderLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -59,7 +109,7 @@ const orderLimiter = rateLimit({
     message: { error: 'Zu viele Bestellungen. Bitte versuche es später erneut.' },
     standardHeaders: true,
     legacyHeaders: false,
-    skip: () => isTest
+    skip: shouldSkipRateLimit
 });
 const guestSubmitLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -67,38 +117,22 @@ const guestSubmitLimiter = rateLimit({
     message: { error: 'Zu viele Einreichungen. Bitte versuche es später erneut.' },
     standardHeaders: true,
     legacyHeaders: false,
-    skip: () => isTest
+    skip: shouldSkipRateLimit
 });
+const guestTokenLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    message: { error: 'Zu viele Anfragen. Bitte versuche es später erneut.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: shouldSkipRateLimit
+});
+
+app.post('/api/v1/auth/login', loginLimiter);
 app.post('/api/v1/subscribers', subscribeLimiter);
 app.post('/api/v1/orders', orderLimiter);
 app.post('/api/v1/guest-edit/submit/:resource', guestSubmitLimiter);
-
-// Serve uploaded files from MongoDB (with optional variant via ?v=thumb|small|medium)
-app.get('/uploads/:filename', async (req, res, next) => {
-    try {
-        const variant = req.query.v;
-        let fields = 'data mimeType';
-        if (variant) fields += ` variants.${variant}`;
-
-        const media = await Media.findOne({ filename: req.params.filename }).select(fields);
-        if (!media) return res.status(404).send('File not found');
-
-        // Serve variant if requested and available
-        if (variant && media.variants?.get(variant)) {
-            const v = media.variants.get(variant);
-            res.set('Content-Type', v.mimeType);
-            res.set('Cache-Control', 'public, max-age=31536000');
-            return res.send(v.data);
-        }
-
-        if (!media.data) return res.status(404).send('File not found');
-        res.set('Content-Type', media.mimeType);
-        res.set('Cache-Control', 'public, max-age=31536000');
-        res.send(media.data);
-    } catch (err) {
-        next(err);
-    }
-});
+app.use('/api/v1/guest-edit/:token', guestTokenLimiter);
 
 // API Routes
 app.use('/api/v1/auth', authRoutes);

@@ -3,6 +3,8 @@
  * Evaluates {{ expressions }} in field properties (visible, readonly, required).
  */
 
+import { evaluateSafeExpression } from './safeExpression.js';
+
 /**
  * Evaluate a single template expression string.
  * Returns the evaluated value, or the original string if evaluation fails.
@@ -16,12 +18,7 @@ export function evaluateExpression(expr, context) {
     
     const code = match[1].trim();
     try {
-        const func = new Function('data', `
-            with(data) {
-                return ${code};
-            }
-        `);
-        return func(context || {});
+        return evaluateSafeExpression(code, context || {});
     } catch (err) {
         // Graceful fallback: return original string on error
         console.warn('Expression evaluation failed:', expr, err.message);

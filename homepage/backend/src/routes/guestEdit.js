@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { extname } from 'path';
 import dns from 'dns';
-import sizeOf from 'image-size';
+import sharp from 'sharp';
+import sanitizeHtml from 'sanitize-html';
 import GuestEdit from '../models/GuestEdit.js';
 import Post from '../models/Post.js';
 import Media from '../models/Media.js';
@@ -10,9 +10,10 @@ import MailTemplate from '../models/MailTemplate.js';
 import ChangeLog from '../models/ChangeLog.js';
 import { slugify } from '../utils/slugify.js';
 import { generateVariants } from '../utils/imageVariants.js';
-import { sendMail, resolveMailAccount, getAccountKeys } from '../utils/mailService.js';
+import { sendMail, resolveMailAccount } from '../utils/mailService.js';
 import { renderTemplate } from '../utils/mailTemplateEngine.js';
 import { computeDiff } from '../utils/crudFactory.js';
+import { escapeHtml } from '../utils/sanitize.js';
 
 /**
  * Generic guest-edit routes (magic link, no user account required).
@@ -41,17 +42,10 @@ const VALID_POST_TYPES = ['news', 'artikel', 'pflanzung'];
 const POST_ALLOWED_FIELDS = ['title', 'content', 'excerpt', 'author', 'image', 'project', 'published'];
 
 /**
- * Resolve mail account: project account if specified, fallback to 'info' (or first available)
- * for global/cross-project posts.
+ * Resolve mail account: project account if specified, 'info' for global/cross-project posts.
  */
 function resolveGuestMailAccount(projectSlug) {
-    if (projectSlug) {
-        return resolveMailAccount(projectSlug);
-    }
-    const accounts = getAccountKeys();
-    if (accounts.includes('info')) return 'info';
-    if (accounts.length > 0) return accounts[0];
-    throw new Error('[GuestEdit] No mail account available in mail.json.');
+    return resolveMailAccount(projectSlug || 'info');
 }
 
 /**
@@ -80,18 +74,32 @@ function resolveSiteUrl(req) {
     return (process.env.SITE_URL || 'https://goplantatree.org').replace(/\/$/, '');
 }
 
+const ALLOWED_GUEST_FORMATS = {
+    jpeg: { mime: 'image/jpeg', ext: '.jpg' },
+    png: { mime: 'image/png', ext: '.png' },
+    webp: { mime: 'image/webp', ext: '.webp' },
+    gif: { mime: 'image/gif', ext: '.gif' }
+};
+
 /**
- * Strip unsafe HTML tags/attributes from guest rich-text input.
+ * Strictly sanitize guest rich-text input using an HTML parser allowlist.
  */
 function sanitizeGuestHtml(html) {
     if (!html || typeof html !== 'string') return '';
-    return html
-        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-        .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-        .replace(/<(object|embed|form|input|button|link|meta)\b[^>]*>/gi, '')
-        .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-        .replace(/javascript\s*:/gi, '');
+    return sanitizeHtml(html, {
+        allowedTags: [
+            'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
+            'ul', 'ol', 'li', 'blockquote', 'h2', 'h3', 'h4', 'a'
+        ],
+        allowedAttributes: {
+            a: ['href', 'target', 'rel']
+        },
+        allowedSchemes: ['http', 'https', 'mailto'],
+        allowProtocolRelative: false,
+        transformTags: {
+            a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' })
+        }
+    });
 }
 
 /**
@@ -112,34 +120,46 @@ function deriveExcerpt(html, maxLen = 180) {
 }
 
 /**
- * Save an uploaded image buffer into the Media collection (with variants) and return its slug.
+ * Save an uploaded raster image buffer into the Media collection (with variants) and return its slug.
+ * Blocks SVG, HTML, and spoofed MIME uploads by verifying magic bytes via Sharp.
  */
 async function saveUploadedImage(file, { title = '', author = '', project = null } = {}) {
-    if (!file || !file.mimetype?.startsWith('image/')) {
+    if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
         const err = new Error('Bitte wähle eine gültige Bilddatei aus.');
         err.status = 400;
         throw err;
     }
 
-    let width, height, format = 'unknown';
+    let meta;
     try {
-        const dimensions = sizeOf(file.buffer);
-        width = dimensions.width;
-        height = dimensions.height;
-        if (dimensions.orientation && [5, 6, 7, 8].includes(dimensions.orientation)) {
-            [width, height] = [height, width];
-        }
-        if (width && height) {
-            if (width > height) format = 'landscape';
-            else if (width < height) format = 'portrait';
-            else format = 'square';
-        }
+        meta = await sharp(file.buffer, { failOnError: true }).metadata();
     } catch {
-        // Ignore dimension extraction errors
+        const err = new Error('Ungültige oder beschädigte Bilddatei.');
+        err.status = 400;
+        throw err;
     }
 
-    const filename = Date.now() + '-' + Math.round(Math.random() * 1e9) + extname(file.originalname);
-    const baseName = file.originalname.replace(/\.[^.]+$/, '');
+    const formatInfo = meta?.format ? ALLOWED_GUEST_FORMATS[meta.format] : null;
+    if (!formatInfo) {
+        const err = new Error('Nur Bilddateien im Format JPEG, PNG, WebP oder GIF sind erlaubt (kein SVG).');
+        err.status = 400;
+        throw err;
+    }
+
+    let width = meta.width;
+    let height = meta.height;
+    if (meta.orientation && [5, 6, 7, 8].includes(meta.orientation)) {
+        [width, height] = [height, width];
+    }
+    let format = 'unknown';
+    if (width && height) {
+        if (width > height) format = 'landscape';
+        else if (width < height) format = 'portrait';
+        else format = 'square';
+    }
+
+    const filename = Date.now() + '-' + Math.round(Math.random() * 1e9) + formatInfo.ext;
+    const baseName = (file.originalname || 'foto').replace(/\.[^.]+$/, '');
     const baseSlug = slugify(baseName) || 'foto';
     let slug = baseSlug;
     let counter = 2;
@@ -151,7 +171,7 @@ async function saveUploadedImage(file, { title = '', author = '', project = null
         filename,
         originalName: file.originalname,
         slug,
-        mimeType: file.mimetype,
+        mimeType: formatInfo.mime,
         size: file.size,
         url: 'pending',
         data: file.buffer,
@@ -164,11 +184,7 @@ async function saveUploadedImage(file, { title = '', author = '', project = null
     });
 
     media.url = `/api/v1/media/${media._id}/file`;
-    try {
-        media.variants = await generateVariants(file.buffer);
-    } catch (e) {
-        console.error('[GuestEdit] Failed to generate image variants:', e.message);
-    }
+    media.variants = await generateVariants(file.buffer);
 
     await media.save();
     return media.slug;
@@ -232,8 +248,11 @@ router.post('/submit/:resource', upload.single('file'), async (req, res, next) =
         const author = (req.body.author || '').trim();
         const title = (req.body.title || '').trim();
         const project = req.body.project ? String(req.body.project).trim() : null;
-        const requestedType = (req.body.type || 'pflanzung').trim();
-        const type = VALID_POST_TYPES.includes(requestedType) ? requestedType : 'pflanzung';
+        const rawType = req.body.type !== undefined ? String(req.body.type).trim() : '';
+        const type = rawType || 'pflanzung';
+        if (!VALID_POST_TYPES.includes(type)) {
+            return res.status(400).json({ error: 'Ungültiger Beitragstyp.' });
+        }
 
         if (!author) {
             return res.status(400).json({ error: 'Bitte gib deinen Namen an.' });
@@ -330,11 +349,11 @@ router.post('/submit/:resource', upload.single('file'), async (req, res, next) =
             : `
                 <div style="font-family: sans-serif; max-width: 540px; margin: 0 auto; padding: 24px;">
                     <h2 style="color: #2E5641;">Beitrag bestätigen</h2>
-                    <p>Hallo ${author},</p>
-                    <p>vielen Dank für deinen Beitrag <strong>„${post.title}“</strong>!</p>
+                    <p>Hallo ${escapeHtml(author)},</p>
+                    <p>vielen Dank für deinen Beitrag <strong>„${escapeHtml(post.title)}“</strong>!</p>
                     <p>Mit einem Klick auf den folgenden Link wird dein Beitrag sofort veröffentlicht. Über denselben Link kannst du ihn auch später jederzeit bearbeiten:</p>
                     <p style="margin: 24px 0;">
-                        <a href="${confirmUrl}" style="background: #2E5641; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block;">
+                        <a href="${escapeHtml(confirmUrl)}" style="background: #2E5641; color: white; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block;">
                             ✅ Beitrag veröffentlichen
                         </a>
                     </p>

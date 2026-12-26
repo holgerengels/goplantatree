@@ -7,8 +7,8 @@
  *   {{data.count > 1 ? "viele" : "eins"}}       — Ternary expressions
  *   {{data.selectedAddons ? "inkl. Korb" : ""}} — Conditional text
  *
- * Expression evaluation uses `new Function` with `with(variables)`,
- * following the same pattern as the tix frontend evaluator.
+ * Expression evaluation uses a sandboxed AST evaluator (`safeExpression.js`)
+ * with strict property/method allowlisting (no `new Function` or `eval`).
  *
  * Available variables (set by caller):
  *   {{name}}            — Subscriber name
@@ -19,17 +19,14 @@
  *   {{data.xxx}}        — Any field from subscriber.data
  */
 
+import { evaluateSafeExpression } from './safeExpression.js';
+
 /**
- * Evaluate a single expression string against a variables context.
- * Uses `with(variables)` so all top-level keys are accessible directly.
+ * Evaluate a single expression string against a variables context
+ * using the sandboxed AST evaluator (no `new Function` / `eval`).
  */
 function evaluateExpression(expr, variables) {
-    const func = new Function('vars', `
-        with(vars) {
-            return ${expr};
-        }
-    `);
-    return func(variables || {});
+    return evaluateSafeExpression(expr, variables || {});
 }
 
 /**

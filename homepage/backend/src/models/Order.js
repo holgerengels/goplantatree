@@ -38,7 +38,7 @@ const orderSchema = new mongoose.Schema({
 });
 
 // Auto-generate order number using atomic counter before save
-orderSchema.pre('save', async function (next) {
+orderSchema.pre('save', async function () {
     if (!this.orderNumber) {
         const year = new Date().getFullYear();
         const counter = await Counter.findOneAndUpdate(
@@ -48,7 +48,6 @@ orderSchema.pre('save', async function (next) {
         );
         this.orderNumber = `GPT-${year}-${String(counter.seq).padStart(4, '0')}`;
     }
-    next();
 });
 
 export default mongoose.model('Order', orderSchema);
