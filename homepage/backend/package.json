@@ -21,7 +21,7 @@
     "helmet": "^9.0.0",
     "image-size": "^2.3.0",
     "imapflow": "^2.15.2",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.3.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
