@@ -38,6 +38,10 @@ describe('Security Hardening Regression Suite', () => {
                 expect(res.text).not.toContain('untrusted.example.org');
                 expect(res.text).toContain('https://goplantatree.org/blog/baum-eiche-co');
             }
+            const headRes = await request(app)
+                .head('/blog/baum-eiche-co')
+                .set('Accept', 'text/html');
+            expect(headRes.statusCode).toBe(200);
         });
     });
 
@@ -166,6 +170,10 @@ describe('Security Hardening Regression Suite', () => {
             expect(res.headers['x-content-type-options']).toBe('nosniff');
             expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
             expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+            expect(res.headers['content-security-policy']).toContain("script-src 'self'");
+            expect(res.headers['content-security-policy']).toContain("connect-src 'self' data: blob:");
+            expect(res.headers['content-security-policy']).toContain("object-src 'none'");
+            expect(res.headers['content-security-policy']).toContain("frame-ancestors 'self'");
         });
 
         it('blocks path traversal and unauthenticated access to internal configs', async () => {
@@ -179,6 +187,81 @@ describe('Security Hardening Regression Suite', () => {
             expect(listRes.statusCode).toBe(200);
             expect(listRes.body).not.toContain('mail');
             expect(listRes.body).not.toContain('user');
+        });
+    });
+
+    describe('H-3 & M-4: HttpOnly Cookie Auth, CSRF Guard, Password Revocation & Strict Schemas', () => {
+        it('authenticates via HttpOnly cookie, enforces X-Requested-With on mutations, and invalidates on password change', async () => {
+            const profile = await PermissionProfile.create({
+                name: 'Tree Manager',
+                permissions: [{ resource: 'trees', read: 'all', create: 'all', update: 'all', delete: 'all' }]
+            });
+            const admin = await User.create({
+                username: 'cookieadmin',
+                email: 'cookie@example.com',
+                passwordHash: 'initialPass123',
+                profiles: [profile._id]
+            });
+
+            const loginRes = await request(app)
+                .post('/api/v1/auth/login')
+                .send({ username: 'cookieadmin', password: 'initialPass123' });
+            expect(loginRes.statusCode).toBe(200);
+
+            const rawCookie = loginRes.headers['set-cookie']?.[0];
+            expect(rawCookie).toContain('gpat_token=');
+            expect(rawCookie).toContain('HttpOnly');
+            expect(rawCookie).toContain('SameSite=Lax');
+            expect(rawCookie).toContain('Path=/api');
+            const cookiePair = rawCookie.split(';')[0];
+
+            // GET /me succeeds with cookie alone
+            const meRes = await request(app)
+                .get('/api/v1/auth/me')
+                .set('Cookie', cookiePair);
+            expect(meRes.statusCode).toBe(200);
+            expect(meRes.body.username).toBe('cookieadmin');
+            expect(meRes.body.permissions.trees.create).toBe('all');
+
+            // State-changing POST with cookie WITHOUT X-Requested-With must be rejected (CSRF protection)
+            const csrfBlockedRes = await request(app)
+                .post('/api/v1/trees')
+                .set('Cookie', cookiePair)
+                .send({ name: 'CSRF Eiche', slug: 'csrf-eiche' });
+            expect(csrfBlockedRes.statusCode).toBe(403);
+
+            // State-changing POST with cookie AND X-Requested-With succeeds
+            const allowedRes = await request(app)
+                .post('/api/v1/trees')
+                .set('Cookie', cookiePair)
+                .set('X-Requested-With', 'XMLHttpRequest')
+                .send({ name: 'Sichere Eiche', slug: 'sichere-eiche' });
+            expect(allowedRes.statusCode).toBe(201);
+
+            // Changing password invalidates existing session on /me
+            await new Promise(r => setTimeout(r, 1100));
+            admin.passwordHash = 'newPass456';
+            await admin.save();
+
+            const expiredMeRes = await request(app)
+                .get('/api/v1/auth/me')
+                .set('Cookie', cookiePair);
+            expect(expiredMeRes.statusCode).toBe(401);
+
+            // Logout clears cookie
+            const logoutRes = await request(app).post('/api/v1/auth/logout');
+            expect(logoutRes.statusCode).toBe(200);
+            expect(logoutRes.headers['set-cookie']?.[0]).toContain('gpat_token=;');
+        });
+
+        it('strips undeclared arbitrary fields on strict Mongoose schemas', async () => {
+            const post = await Post.create({
+                title: 'Striktes Schema',
+                slug: 'striktes-schema',
+                unexpectedInjectedField: 'should-not-persist'
+            });
+            const raw = await Post.collection.findOne({ _id: post._id });
+            expect(raw.unexpectedInjectedField).toBeUndefined();
         });
     });
 });

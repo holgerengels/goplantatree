@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import XLSX from 'xlsx';
+import XLSX from '@e965/xlsx';
 import multer from 'multer';
 import { auth, requirePermission, optionalAuth } from '../middleware/auth.js';
 import { findReferences, cascadeSlugUpdate } from './refIntegrity.js';

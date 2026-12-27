@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
 import dns from 'dns';
-import sharp from 'sharp';
 import sanitizeHtml from 'sanitize-html';
 import GuestEdit from '../models/GuestEdit.js';
 import Post from '../models/Post.js';
@@ -9,7 +8,7 @@ import Media from '../models/Media.js';
 import MailTemplate from '../models/MailTemplate.js';
 import ChangeLog from '../models/ChangeLog.js';
 import { slugify } from '../utils/slugify.js';
-import { generateVariants } from '../utils/imageVariants.js';
+import { extractImageMetadata, generateUniqueMediaSlug, generateVariants } from '../utils/imageVariants.js';
 import { sendMail, resolveMailAccount } from '../utils/mailService.js';
 import { renderTemplate } from '../utils/mailTemplateEngine.js';
 import { computeDiff } from '../utils/crudFactory.js';
@@ -130,42 +129,24 @@ async function saveUploadedImage(file, { title = '', author = '', project = null
         throw err;
     }
 
-    let meta;
+    let extracted;
     try {
-        meta = await sharp(file.buffer, { failOnError: true }).metadata();
+        extracted = await extractImageMetadata(file.buffer, { failOnError: true });
     } catch {
         const err = new Error('Ungültige oder beschädigte Bilddatei.');
         err.status = 400;
         throw err;
     }
 
-    const formatInfo = meta?.format ? ALLOWED_GUEST_FORMATS[meta.format] : null;
+    const formatInfo = extracted?.codec ? ALLOWED_GUEST_FORMATS[extracted.codec] : null;
     if (!formatInfo) {
         const err = new Error('Nur Bilddateien im Format JPEG, PNG, WebP oder GIF sind erlaubt (kein SVG).');
         err.status = 400;
         throw err;
     }
 
-    let width = meta.width;
-    let height = meta.height;
-    if (meta.orientation && [5, 6, 7, 8].includes(meta.orientation)) {
-        [width, height] = [height, width];
-    }
-    let format = 'unknown';
-    if (width && height) {
-        if (width > height) format = 'landscape';
-        else if (width < height) format = 'portrait';
-        else format = 'square';
-    }
-
     const filename = Date.now() + '-' + Math.round(Math.random() * 1e9) + formatInfo.ext;
-    const baseName = (file.originalname || 'foto').replace(/\.[^.]+$/, '');
-    const baseSlug = slugify(baseName) || 'foto';
-    let slug = baseSlug;
-    let counter = 2;
-    while (await Media.findOne({ slug })) {
-        slug = `${baseSlug}-${counter++}`;
-    }
+    const slug = await generateUniqueMediaSlug(file.originalname, 'foto');
 
     const media = new Media({
         filename,
@@ -175,9 +156,9 @@ async function saveUploadedImage(file, { title = '', author = '', project = null
         size: file.size,
         url: 'pending',
         data: file.buffer,
-        width,
-        height,
-        format,
+        width: extracted.width,
+        height: extracted.height,
+        format: extracted.format,
         title: title || '',
         author: author || '',
         project: project || null
@@ -393,6 +374,7 @@ router.post('/:token/confirm', async (req, res, next) => {
 
             guestEdit.confirmedAt = new Date();
             guestEdit.lastUsedAt = new Date();
+            guestEdit.expiresAt = null;
             await guestEdit.save();
 
             if (doc.published === false) {

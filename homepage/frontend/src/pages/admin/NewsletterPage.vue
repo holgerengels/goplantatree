@@ -253,10 +253,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
 import * as icons from 'lucide-vue-next';
 import AdminLayout from '../../components/admin/AdminLayout.vue';
-import HtmlEditor from '../../components/forms/HtmlEditor.vue';
+const HtmlEditor = defineAsyncComponent(() => import('../../components/forms/HtmlEditor.vue'));
 import { api } from '../../services/api.js';
 import { toast, confirm } from '../../composables/useToast.js';
 

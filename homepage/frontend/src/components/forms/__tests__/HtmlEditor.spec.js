@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import HtmlEditor from '../HtmlEditor.vue';
 
+vi.mock('../../../utils/monacoSetup.js', () => ({}));
+
 // Mock Monaco Editor component
 vi.mock('@guolao/vue-monaco-editor', () => ({
   VueMonacoEditor: {

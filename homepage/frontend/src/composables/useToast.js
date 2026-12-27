@@ -167,12 +167,6 @@ function getIcon(variant) {
   }
 }
 
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
 /**
  * Show a confirmation dialog using wa-dialog
  * @param {string} message

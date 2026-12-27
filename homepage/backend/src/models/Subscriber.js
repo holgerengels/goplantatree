@@ -16,8 +16,7 @@ const subscriberSchema = new mongoose.Schema({
     tags: [{ type: String }],
     data: { type: mongoose.Schema.Types.Mixed, default: {} }
 }, {
-    timestamps: true,
-    strict: false
+    timestamps: true
 });
 
 // Unique email per project

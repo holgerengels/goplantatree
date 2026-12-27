@@ -17,8 +17,7 @@ const postSchema = new mongoose.Schema({
     tags: [{ type: String }],
     published: { type: Boolean, default: false }
 }, {
-    timestamps: true,
-    strict: false
+    timestamps: true
 });
 
 postSchema.index({ project: 1, slug: 1 }, { unique: true });

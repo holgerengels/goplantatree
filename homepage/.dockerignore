@@ -1,6 +1,8 @@
 node_modules
 **/node_modules
 **/tests
+**/__tests__
+**/*.spec.js
 **/coverage
 **/.git
 **/.gitignore

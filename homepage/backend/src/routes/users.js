@@ -12,6 +12,7 @@ const router = createCrudRouter(User, 'users', {
         for (const key of Object.keys(data)) {
             if (!ALLOWED_USER_FIELDS.includes(key)) delete data[key];
         }
+        if (!data.apiKey) delete data.apiKey;
     }
 });
 
@@ -29,6 +30,7 @@ router.put('/:id', auth, requirePermission('users', 'update'), async (req, res, 
         for (const field of ALLOWED_USER_FIELDS) {
             if (req.body[field] === undefined) continue;
             if (field === 'passwordHash' && !req.body.passwordHash) continue;
+            if (field === 'apiKey' && !req.body.apiKey) continue;
             // Prevent privilege escalation: project-scoped users cannot change profiles, project, or apiKey
             if (req.permissionScope === 'own' && ['profiles', 'project', 'apiKey'].includes(field)) {
                 continue;

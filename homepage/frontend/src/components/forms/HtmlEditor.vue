@@ -120,6 +120,7 @@
 <script setup>
 import { ref, shallowRef, markRaw, watch, computed } from 'vue';
 import { VueMonacoEditor } from '@guolao/vue-monaco-editor';
+import '../../utils/monacoSetup.js';
 import { getMacroList, macroRegistry } from '../../utils/macroRegistry.js';
 
 const props = defineProps({

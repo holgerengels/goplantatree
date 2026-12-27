@@ -73,8 +73,8 @@ const resolveEntityMeta = async (parts) => {
 
 router.get('*', async (req, res, next) => {
     try {
-        // Only process GET requests that accept HTML
-        if (req.method !== 'GET' || !req.accepts('html')) {
+        // Only process GET/HEAD requests that accept HTML
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.accepts('html')) {
             return next();
         }
 

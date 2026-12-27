@@ -28,7 +28,8 @@ import '@awesome.me/webawesome/dist/components/dialog/dialog.js';
 import '@awesome.me/webawesome/dist/components/popover/popover.js';
 import '@awesome.me/webawesome/dist/components/popup/popup.js';
 import { registerIconLibrary } from '@awesome.me/webawesome/dist/components/icon/library.js';
+import { resolveAdminIcon } from './utils/adminIcons.js';
 
 registerIconLibrary('default', {
-    resolver: name => `https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/icons/${name}.svg`
+    resolver: name => resolveAdminIcon(name)
 });

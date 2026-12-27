@@ -4,9 +4,7 @@ import { extname } from 'path';
 import { auth, requirePermission } from '../middleware/auth.js';
 import Media from '../models/Media.js';
 import { findReferences } from '../utils/refIntegrity.js';
-import sizeOf from 'image-size';
-import { slugify } from '../utils/slugify.js';
-import { generateVariants } from '../utils/imageVariants.js';
+import { extractImageMetadata, generateUniqueMediaSlug, generateVariants } from '../utils/imageVariants.js';
 import { escapeRegex } from '../utils/sanitize.js';
 
 const SAFE_INLINE_MIMES = new Set([
@@ -92,7 +90,7 @@ router.use((err, req, res, next) => {
 });
 
 // GET /api/v1/media — Admin: List all media
-router.get('/', auth, requirePermission('media', 'read'), async (req, res) => {
+router.get('/', auth, requirePermission('media', 'read'), async (req, res, next) => {
     try {
         const limit = parseInt(req.query.limit) || 100;
         const skip = parseInt(req.query.skip) || 0;
@@ -121,12 +119,12 @@ router.get('/', auth, requirePermission('media', 'read'), async (req, res) => {
         const total = await Media.countDocuments(filter);
         res.json({ items: media, total });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
 
 // GET /api/v1/media/:id — Admin: Get single media
-router.get('/:id', auth, requirePermission('media', 'read'), async (req, res) => {
+router.get('/:id', auth, requirePermission('media', 'read'), async (req, res, next) => {
     try {
         const query = { _id: req.params.id };
         if (req.permissionScope === 'own') query.project = req.user.project;
@@ -135,7 +133,7 @@ router.get('/:id', auth, requirePermission('media', 'read'), async (req, res) =>
         if (!media) return res.status(404).json({ error: 'Medium nicht gefunden' });
         res.json(media);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
 
@@ -151,13 +149,13 @@ router.get('/by-slug/:slug/file', async (req, res) => {
 });
 
 // GET /api/v1/media/by-slug/:slug/info — Public: Get media metadata by slug
-router.get('/by-slug/:slug/info', async (req, res) => {
+router.get('/by-slug/:slug/info', async (req, res, next) => {
     try {
         const media = await Media.findOne({ slug: req.params.slug }).select(PUBLIC_MEDIA_INFO_FIELDS);
         if (!media) return res.status(404).json({ error: 'Medium nicht gefunden' });
         res.json(media);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
 
@@ -173,61 +171,15 @@ router.get('/:id/file', async (req, res) => {
 });
 
 // GET /api/v1/media/:id/info — Public: Get basic media metadata
-router.get('/:id/info', async (req, res) => {
+router.get('/:id/info', async (req, res, next) => {
     try {
         const media = await Media.findById(req.params.id).select(PUBLIC_MEDIA_INFO_FIELDS);
         if (!media) return res.status(404).json({ error: 'Medium nicht gefunden' });
         res.json(media);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
-
-function extractDimensionsAndFormat(buffer) {
-    try {
-        const dimensions = sizeOf(buffer);
-        let width = dimensions.width;
-        let height = dimensions.height;
-        if (dimensions.orientation && [5, 6, 7, 8].includes(dimensions.orientation)) {
-            [width, height] = [height, width];
-        }
-
-        let format = 'unknown';
-        if (width && height) {
-            const ratio = width / height;
-            const commonRatios = [
-                { name: '21:9', value: 21 / 9 },
-                { name: '16:9', value: 16 / 9 },
-                { name: '16:10', value: 16 / 10 },
-                { name: '3:2', value: 3 / 2 },
-                { name: '4:3', value: 4 / 3 },
-                { name: '5:4', value: 5 / 4 },
-                { name: '1:1', value: 1 },
-                { name: '4:5', value: 4 / 5 },
-                { name: '3:4', value: 3 / 4 },
-                { name: '2:3', value: 2 / 3 },
-                { name: '10:16', value: 10 / 16 },
-                { name: '9:16', value: 9 / 16 }
-            ];
-
-            for (const cr of commonRatios) {
-                if (Math.abs(ratio - cr.value) < 0.05) {
-                    format = cr.name;
-                    break;
-                }
-            }
-            if (format === 'unknown') {
-                if (width > height) format = 'landscape';
-                else if (width < height) format = 'portrait';
-                else format = 'square';
-            }
-        }
-        return { width, height, format };
-    } catch (e) {
-        console.error('Failed to get image dimensions:', e);
-        return { width: undefined, height: undefined, format: 'unknown' };
-    }
-}
 
 // POST /api/v1/media — Admin: Upload new media or external URL
 router.post('/', auth, requirePermission('media', 'create'), upload.single('file'), async (req, res) => {
@@ -239,27 +191,15 @@ router.post('/', auth, requirePermission('media', 'create'), upload.single('file
 
         let width, height, format = 'unknown';
         if (req.file && req.file.mimetype.startsWith('image/')) {
-            const extracted = extractDimensionsAndFormat(req.file.buffer);
-            width = extracted.width;
-            height = extracted.height;
-            format = extracted.format;
+            try {
+                ({ width, height, format } = await extractImageMetadata(req.file.buffer));
+            } catch {
+                // Non-raster image (e.g. admin SVG) where Sharp metadata may not supply dimensions
+            }
         }
 
         const filename = req.file ? (Date.now() + '-' + Math.round(Math.random() * 1E9) + extname(req.file.originalname)) : 'external';
-
-        // Generate unique slug from original filename
-        let slug = '';
-        if (req.file) {
-            const baseName = req.file.originalname.replace(/\.[^.]+$/, '');
-            slug = slugify(baseName);
-            // Handle duplicates: append -2, -3, etc.
-            let candidate = slug;
-            let counter = 2;
-            while (await Media.findOne({ slug: candidate })) {
-                candidate = `${slug}-${counter++}`;
-            }
-            slug = candidate;
-        }
+        const slug = req.file ? await generateUniqueMediaSlug(req.file.originalname) : '';
 
         const media = new Media({
             filename: req.file ? filename : 'external',
@@ -344,18 +284,16 @@ router.put('/:id', auth, requirePermission('media', 'update'), upload.single('fi
             media.size = req.file.size;
             media.originalName = req.file.originalname;
 
-            // Re-extract dimensions
+            // Re-extract dimensions and regenerate variants
             if (req.file.mimetype.startsWith('image/')) {
-                const extracted = extractDimensionsAndFormat(req.file.buffer);
-                if (extracted.width) media.width = extracted.width;
-                if (extracted.height) media.height = extracted.height;
-                if (extracted.format !== 'unknown') media.format = extracted.format;
-
-                // Regenerate variants
                 try {
+                    const extracted = await extractImageMetadata(req.file.buffer);
+                    if (extracted.width) media.width = extracted.width;
+                    if (extracted.height) media.height = extracted.height;
+                    if (extracted.format !== 'unknown') media.format = extracted.format;
                     media.variants = await generateVariants(req.file.buffer);
                 } catch (e) {
-                    console.error('Failed to generate image variants:', e.message);
+                    console.error('Failed to process image metadata/variants:', e.message);
                 }
             }
         }
@@ -372,7 +310,7 @@ router.put('/:id', auth, requirePermission('media', 'update'), upload.single('fi
 });
 
 // DELETE /api/v1/media/:id — Admin: Delete media
-router.delete('/:id', auth, requirePermission('media', 'delete'), async (req, res) => {
+router.delete('/:id', auth, requirePermission('media', 'delete'), async (req, res, next) => {
     try {
         const query = { _id: req.params.id };
         if (req.permissionScope === 'own') query.project = req.user.project;
@@ -395,7 +333,7 @@ router.delete('/:id', auth, requirePermission('media', 'delete'), async (req, re
         await Media.findByIdAndDelete(req.params.id);
         res.json({ message: 'Medium gelöscht' });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
 

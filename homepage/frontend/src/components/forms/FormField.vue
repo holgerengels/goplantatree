@@ -327,6 +327,21 @@
     <!-- Content Block (static HTML, no input) -->
     <div v-else-if="field.type === 'Content'" class="form-content-block" v-html="field.content"></div>
 
+    <!-- Password / Secret -->
+    <wa-input
+      v-else-if="field.type === 'Password'"
+      type="password"
+      password-toggle
+      autocomplete="new-password"
+      :label="field.label"
+      :required="field.required === true"
+      :disabled="field.readonly === true ? true : undefined"
+      :value="modelValue || ''"
+      :placeholder="field.placeholder || ''"
+      :help-text="field.hint"
+      @input="handleTextInput($event.target.value)"
+    ></wa-input>
+
     <!-- Default: Text -->
     <wa-input
       v-else
@@ -344,11 +359,11 @@
 </template>
 
 <script setup>
-import { defineProps, defineEmits, computed, watch, ref, onMounted } from 'vue';
+import { defineProps, defineEmits, defineAsyncComponent, computed, watch, ref, onMounted } from 'vue';
 import { api } from '../../services/api.js';
 
-import RichTextEditor from './RichTextEditor.vue';
-import HtmlEditor from './HtmlEditor.vue';
+const RichTextEditor = defineAsyncComponent(() => import('./RichTextEditor.vue'));
+const HtmlEditor = defineAsyncComponent(() => import('./HtmlEditor.vue'));
 import MediaSelector from './MediaSelector.vue';
 import AddonSelector from './AddonSelector.vue';
 import RelationSelector from './RelationSelector.vue';

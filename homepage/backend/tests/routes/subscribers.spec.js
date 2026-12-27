@@ -77,15 +77,28 @@ describe('Subscribers API (Soft Refs)', () => {
 
     });
 
-    describe('GET /api/v1/subscribers/confirm/:token', () => {
-        it('should confirm subscription with valid token', async () => {
+    describe('POST /api/v1/subscribers/confirm/:token', () => {
+        it('should not confirm subscription on GET (protects against mail scanners)', async () => {
+            const sub = await Subscriber.create({
+                email: 'scanner@example.com',
+                project: 'test-project'
+            });
+
+            const getRes = await request(app).get(`/api/v1/subscribers/confirm/${sub.confirmToken}`);
+            expect(getRes.statusCode).toBe(404);
+
+            const unchanged = await Subscriber.findById(sub._id);
+            expect(unchanged.status).not.toContain('confirmed');
+        });
+
+        it('should confirm subscription with valid token via POST', async () => {
             const sub = await Subscriber.create({
                 email: 'confirm@example.com',
                 project: 'test-project'
             });
 
             const res = await request(app)
-                .get(`/api/v1/subscribers/confirm/${sub.confirmToken}`);
+                .post(`/api/v1/subscribers/confirm/${sub.confirmToken}`);
 
             expect(res.statusCode).toBe(200);
             expect(res.body.message).toContain('bestätigt');
@@ -95,8 +108,8 @@ describe('Subscribers API (Soft Refs)', () => {
         });
     });
 
-    describe('GET /api/v1/subscribers/unsubscribe/:token', () => {
-        it('should unsubscribe and return project slug', async () => {
+    describe('POST /api/v1/subscribers/unsubscribe/:token', () => {
+        it('should unsubscribe via POST and return masked email without leaking PII', async () => {
             const sub = await Subscriber.create({
                 email: 'unsub@example.com',
                 name: 'Unsub User',
@@ -105,13 +118,14 @@ describe('Subscribers API (Soft Refs)', () => {
             });
 
             const res = await request(app)
-                .get(`/api/v1/subscribers/unsubscribe/${sub.confirmToken}`);
+                .post(`/api/v1/subscribers/unsubscribe/${sub.confirmToken}`);
 
             expect(res.statusCode).toBe(200);
             expect(res.body.message).toContain('abgemeldet');
-            expect(res.body.email).toBe('unsub@example.com');
-            // project is now a slug string, not a populated object
-            expect(res.body.project).toBe('test-project');
+            expect(res.body.email).toBe('u***@example.com');
+            expect(res.body.name).toBeUndefined();
+            expect(res.body.project).toBeUndefined();
+            expect(res.body.topics).toBeUndefined();
 
             const updated = await Subscriber.findById(sub._id);
             expect(updated).not.toBeNull();

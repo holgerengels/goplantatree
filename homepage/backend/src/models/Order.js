@@ -31,10 +31,16 @@ const orderSchema = new mongoose.Schema({
     specialAddress: { type: Boolean, default: false },
     quantity: { type: Number, required: [true, 'Anzahl ist ein Pflichtfeld'], default: 1 },
     selectedAddons: [{ type: String }],
-    address: { type: String }
+    address: { type: String },
+    gardenType: { type: String },
+    timeSlot: { type: String },
+    notes: { type: String },
+    agb: { type: Boolean },
+    confirmation: { type: Boolean },
+    privacy: { type: Boolean },
+    newsletter: { type: Boolean }
 }, {
-    timestamps: true,
-    strict: false
+    timestamps: true
 });
 
 // Auto-generate order number using atomic counter before save

@@ -32,7 +32,7 @@
             "type": "Text",
             "required": true,
             "validation": {
-                "expression": "/^(88400||88441|88444|88447)$/.test(zip)",
+                "expression": "/^(88400|88441|88444|88447)$/.test(zip)",
                 "message": "Die Aktion beschränkt sich auf das Stadtgebiet von Biberach an der Riss."
             }
         },

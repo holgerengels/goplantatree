@@ -41,7 +41,7 @@ onMounted(async () => {
         return;
     }
     try {
-        await api.get(`/subscribers/confirm/${token}`);
+        await api.post(`/subscribers/confirm/${token}`);
         state.value = 'confirmed';
     } catch {
         state.value = 'error';

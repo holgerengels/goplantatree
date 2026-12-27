@@ -50,9 +50,25 @@ const PORT = process.env.PORT || 3001;
 // Trust first proxy (nginx in same container)
 app.set('trust proxy', 1);
 
-// Security Headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, HSTS, etc.)
+// Security Headers (CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, HSTS, etc.)
 app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            workerSrc: ["'self'", 'blob:'],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+            mediaSrc: ["'self'", 'blob:', 'https:'],
+            fontSrc: ["'self'", 'data:'],
+            connectSrc: ["'self'", 'data:', 'blob:'],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            frameAncestors: ["'self'"],
+            formAction: ["'self'"]
+        }
+    },
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
 }));
@@ -85,54 +101,25 @@ app.use((req, _res, next) => {
 app.use(logger);
 
 // Rate limiting for authentication and public endpoints (disabled in test unless explicitly enabled)
-const shouldSkipRateLimit = () => process.env.NODE_ENV === 'test' && process.env.FORCE_RATE_LIMIT_TEST !== 'true';
-
-const loginLimiter = rateLimit({
+const createLimiter = (max, error) => rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 10,
-    message: { error: 'Zu viele Anmeldeversuche. Bitte versuche es in 15 Minuten erneut.' },
+    max,
+    message: { error },
     standardHeaders: true,
     legacyHeaders: false,
-    skip: shouldSkipRateLimit
-});
-const subscribeLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 5,
-    message: { error: 'Zu viele Anmeldeversuche. Bitte versuche es später erneut.' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    skip: shouldSkipRateLimit
-});
-const orderLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 10,
-    message: { error: 'Zu viele Bestellungen. Bitte versuche es später erneut.' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    skip: shouldSkipRateLimit
-});
-const guestSubmitLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
-    message: { error: 'Zu viele Einreichungen. Bitte versuche es später erneut.' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    skip: shouldSkipRateLimit
-});
-const guestTokenLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 30,
-    message: { error: 'Zu viele Anfragen. Bitte versuche es später erneut.' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    skip: shouldSkipRateLimit
+    skip: () => process.env.NODE_ENV === 'test' && process.env.FORCE_RATE_LIMIT_TEST !== 'true'
 });
 
-app.post('/api/v1/auth/login', loginLimiter);
-app.post('/api/v1/subscribers', subscribeLimiter);
-app.post('/api/v1/orders', orderLimiter);
-app.post('/api/v1/guest-edit/submit/:resource', guestSubmitLimiter);
-app.use('/api/v1/guest-edit/:token', guestTokenLimiter);
+const subscriberTokenLimiter = createLimiter(30, 'Zu viele Anfragen. Bitte versuche es später erneut.');
+
+app.post('/api/v1/auth/login', createLimiter(10, 'Zu viele Anmeldeversuche. Bitte versuche es in 15 Minuten erneut.'));
+app.post('/api/v1/subscribers', createLimiter(5, 'Zu viele Anmeldeversuche. Bitte versuche es später erneut.'));
+app.use('/api/v1/subscribers/confirm/:token', subscriberTokenLimiter);
+app.use('/api/v1/subscribers/unsubscribe/:token', subscriberTokenLimiter);
+app.use('/api/v1/subscribers/resubscribe/:token', subscriberTokenLimiter);
+app.post('/api/v1/orders', createLimiter(10, 'Zu viele Bestellungen. Bitte versuche es später erneut.'));
+app.post('/api/v1/guest-edit/submit/:resource', createLimiter(5, 'Zu viele Einreichungen. Bitte versuche es später erneut.'));
+app.use('/api/v1/guest-edit/:token', createLimiter(30, 'Zu viele Anfragen. Bitte versuche es später erneut.'));
 
 // API Routes
 app.use('/api/v1/auth', authRoutes);
@@ -157,6 +144,11 @@ app.use('/api/v1', sitemapRoutes);
 // Health check
 app.get('/api/v1/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Return JSON 404 for unknown API routes instead of falling through to SPA HTML
+app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API-Endpunkt nicht gefunden' });
 });
 
 // Catch-all Frontend (SPA) route for SEO rendering

@@ -1,99 +1,97 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { getToken, setToken as storeToken, removeToken } from '../services/tokenStorage.js';
+import { api } from '../services/api.js';
 
-const API = '/api/v1';
+const SESSION_HINT_KEY = 'gpat_session';
+
+const hasSessionHint = () => {
+    try {
+        localStorage.removeItem('token'); // purge legacy plaintext JWT if present
+        return localStorage.getItem(SESSION_HINT_KEY) === '1';
+    } catch { return false; }
+};
+
+const setSessionHint = (active) => {
+    try {
+        localStorage.removeItem('token');
+        if (active) localStorage.setItem(SESSION_HINT_KEY, '1');
+        else localStorage.removeItem(SESSION_HINT_KEY);
+    } catch { /* ignore */ }
+};
 
 export const useAuthStore = defineStore('auth', () => {
-    const token = ref(getToken());
     const user = ref(null);
+    const permissions = ref({});
+    const initialized = ref(false);
+    let sessionPromise = null;
 
-    const isAuthenticated = computed(() => !!token.value);
-    
-    const permissions = computed(() => {
-        if (!token.value) return {};
-        try {
-            const payload = JSON.parse(atob(token.value.split('.')[1]));
-            return payload.permissions || {};
-        } catch {
-            return {};
-        }
-    });
+    const isAuthenticated = computed(() => !!user.value);
 
     const hasPermission = (resource, action) => {
-        const perms = permissions.value;
-        if (!perms || !perms[resource]) return false;
-        return perms[resource][action] && perms[resource][action] !== 'none';
+        const scope = permissions.value?.[resource]?.[action];
+        return !!scope && scope !== 'none';
     };
 
     const hasItemPermission = (resource, action, item) => {
-        const perms = permissions.value;
-        if (!perms || !perms[resource]) return false;
-        
-        const scope = perms[resource][action];
+        const scope = permissions.value?.[resource]?.[action];
         if (!scope || scope === 'none') return false;
         if (scope === 'all') return true;
-        
         if (scope === 'own') {
-            // user.project is now a slug string
             const userProject = user.value?.project;
             if (!userProject) return false;
-            
-            if (resource === 'projects') {
-                // For project items, compare slug directly
-                return item?.slug === userProject;
-            }
-            
-            // For other resources, compare the project field (also a slug string)
-            return item?.project === userProject;
+            return resource === 'projects' ? item?.slug === userProject : item?.project === userProject;
         }
         return false;
     };
 
-    const setAuth = (t, u) => {
-        token.value = t;
-        user.value = u ? { ...u, permissions: permissions.value } : null;
-        storeToken(t);
+    const applySession = (userData, perms) => {
+        if (userData) {
+            const resolvedPerms = perms || userData.permissions || {};
+            permissions.value = resolvedPerms;
+            user.value = { ...userData, permissions: resolvedPerms };
+            setSessionHint(true);
+        } else {
+            permissions.value = {};
+            user.value = null;
+            setSessionHint(false);
+        }
+        initialized.value = true;
     };
 
     const login = async (username, password) => {
-        const res = await fetch(`${API}/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || 'Login fehlgeschlagen');
-        }
-        const data = await res.json();
-        setAuth(data.token, data.user);
+        const data = await api.post('/auth/login', { username, password });
+        applySession(data.user, data.permissions);
         return data;
     };
 
     const fetchMe = async () => {
-        if (!token.value) return;
         try {
-            const res = await fetch(`${API}/auth/me`, {
-                headers: { Authorization: `Bearer ${token.value}` }
-            });
-            if (res.ok) {
-                const userData = await res.json();
-                user.value = { ...userData, permissions: permissions.value };
-            } else {
-                setAuth(null, null);
-            }
+            const userData = await api.get('/auth/me');
+            applySession(userData, userData.permissions);
         } catch {
-            setAuth(null, null);
+            applySession(null, null);
         }
     };
 
-    const logout = () => {
-        setAuth(null, null);
+    const ensureSession = async (force = false) => {
+        if (initialized.value && !force) return isAuthenticated.value;
+        if (!force && !hasSessionHint()) {
+            initialized.value = true;
+            return false;
+        }
+        if (!sessionPromise) {
+            sessionPromise = fetchMe().finally(() => { sessionPromise = null; });
+        }
+        await sessionPromise;
+        return isAuthenticated.value;
     };
 
-    // Restore user on init
-    if (token.value) fetchMe();
+    const logout = async () => {
+        applySession(null, null);
+        await api.post('/auth/logout').catch(() => {});
+    };
 
-    return { token, user, isAuthenticated, permissions, hasPermission, hasItemPermission, login, logout, fetchMe };
+    if (hasSessionHint()) ensureSession();
+
+    return { user, isAuthenticated, permissions, hasPermission, hasItemPermission, login, logout, fetchMe, ensureSession };
 });

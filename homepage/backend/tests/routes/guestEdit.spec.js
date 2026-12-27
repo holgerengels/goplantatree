@@ -73,6 +73,8 @@ describe('GuestEdit API (/api/v1/guest-edit)', () => {
             expect(guestEdit.email).toBe('erika@example.com');
             expect(guestEdit.resource).toBe('posts');
             expect(guestEdit.confirmedAt).toBeNull();
+            expect(guestEdit.expiresAt).toBeInstanceOf(Date);
+            expect(guestEdit.expiresAt.getTime()).toBeGreaterThan(Date.now());
             expect(guestEdit.allowedFields).toContain('title');
             expect(guestEdit.allowedFields).not.toContain('type');
 
@@ -137,6 +139,7 @@ describe('GuestEdit API (/api/v1/guest-edit)', () => {
 
             const updatedGuestEdit = await GuestEdit.findById(guestEdit._id);
             expect(updatedGuestEdit.confirmedAt).toBeTruthy();
+            expect(updatedGuestEdit.expiresAt).toBeNull();
 
             // Second call: should not report justConfirmed: true
             const res2 = await request(app)

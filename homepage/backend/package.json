@@ -7,28 +7,26 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "seed": "node src/utils/seed.js",
-    "migrate:pages": "node scripts/migrate-detail-pages.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
+    "@jsep-plugin/regex": "^1.1.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.22.3",
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
-    "image-size": "^2.3.0",
     "imapflow": "^2.15.2",
-    "jsdom": "^29.1.1",
+    "jsep": "^1.6.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
     "nodemailer": "^11.4.0",
     "sanitize-html": "^2.19.0",
-    "sharp": "^0.35.6",
-    "xlsx": "^0.18.5"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.6",

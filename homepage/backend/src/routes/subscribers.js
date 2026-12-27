@@ -127,8 +127,15 @@ router.post('/', async (req, res, next) => {
     }
 });
 
-// GET /api/v1/subscribers/confirm/:token — Public: confirm subscription
-router.get('/confirm/:token', async (req, res, next) => {
+function maskEmail(email) {
+    if (!email || typeof email !== 'string' || !email.includes('@')) return '';
+    const [local, domain] = email.split('@');
+    const visible = local.length <= 1 ? '*' : `${local[0]}***`;
+    return `${visible}@${domain}`;
+}
+
+// POST /api/v1/subscribers/confirm/:token — Public: confirm subscription
+router.post('/confirm/:token', async (req, res, next) => {
     try {
         const subscriber = await Subscriber.findOne({ confirmToken: req.params.token });
         if (!subscriber) return res.status(404).json({ error: 'Ungültiger Bestätigungslink' });
@@ -143,8 +150,8 @@ router.get('/confirm/:token', async (req, res, next) => {
     }
 });
 
-// GET /api/v1/subscribers/unsubscribe/:token — Public: unsubscribe from mailing list
-router.get('/unsubscribe/:token', async (req, res, next) => {
+// POST /api/v1/subscribers/unsubscribe/:token — Public: unsubscribe from mailing list
+router.post('/unsubscribe/:token', async (req, res, next) => {
     try {
         const subscriber = await Subscriber.findOne({ confirmToken: req.params.token });
         if (!subscriber) return res.status(404).json({ error: 'Ungültiger Abmelde-Link' });
@@ -154,10 +161,7 @@ router.get('/unsubscribe/:token', async (req, res, next) => {
 
         res.json({
             message: 'Erfolgreich abgemeldet.',
-            email: subscriber.email,
-            name: subscriber.name,
-            project: subscriber.project || null,
-            topics: subscriber.topics
+            email: maskEmail(subscriber.email)
         });
     } catch (err) {
         next(err);

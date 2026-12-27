@@ -24,11 +24,12 @@ RUN rm -f /etc/nginx/http.d/default.conf.bak
 # Frontend static files
 COPY --from=frontend-build /build/dist /usr/share/nginx/html
 
-# Backend
+# Backend (owned by unprivileged `node` user)
 WORKDIR /app
-COPY backend/ ./
-COPY --from=backend-build /build/node_modules ./node_modules
+COPY --chown=node:node backend/ ./
+COPY --chown=node:node --from=backend-build /build/node_modules ./node_modules
 COPY config/ /config/
+RUN chmod -R a+rX /config /usr/share/nginx/html
 
 # supervisord to run nginx + node
 COPY deploy/supervisord.conf /etc/supervisord.conf

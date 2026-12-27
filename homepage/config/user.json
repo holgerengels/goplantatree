@@ -29,7 +29,7 @@
         {
             "name": "passwordHash",
             "label": "Neues Passwort (leer lassen für keine Änderung)",
-            "type": "Text"
+            "type": "Password"
         },
         {
             "name": "profiles",
@@ -50,8 +50,8 @@
         },
         {
             "name": "apiKey",
-            "label": "API-Key (für externe Integrationen)",
-            "type": "Text"
+            "label": "Neuer API-Key (leer lassen für keine Änderung)",
+            "type": "Password"
         }
     ],
     "grid": [

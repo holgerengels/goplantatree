@@ -43,27 +43,47 @@ function mergeProfilePermissions(profiles) {
     return permissions;
 }
 
+export const AUTH_COOKIE_NAME = 'gpat_token';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function extractCookieToken(req) {
+    const match = req?.headers?.cookie?.match(/(?:^|;\s*)gpat_token=([^;]+)/);
+    if (!match) return null;
+    try { return decodeURIComponent(match[1].trim()); } catch { return null; }
+}
+
+export function extractRequestToken(req) {
+    const header = req?.headers?.authorization;
+    if (header && header.startsWith('Bearer ')) {
+        return { token: header.slice(7).trim(), source: 'bearer' };
+    }
+    const cookieToken = extractCookieToken(req);
+    if (cookieToken) {
+        return { token: cookieToken, source: 'cookie' };
+    }
+    return null;
+}
+
+export const verifyJwt = (token) => jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+
 /**
- * JWT authentication middleware.
- * Supports two authentication methods:
- *   1. Authorization: Bearer <token>  (JWT)
- *   2. x-api-key: <key>               (API key → user lookup)
+ * Authentication middleware supporting Bearer JWT, HttpOnly cookie (+ CSRF header), or x-api-key.
  */
 const auth = async (req, res, next) => {
-    // 1. Try JWT Bearer token
-    const header = req.headers.authorization;
-    if (header && header.startsWith('Bearer ')) {
-        const token = header.split(' ')[1];
+    const extracted = extractRequestToken(req);
+    if (extracted) {
+        if (extracted.source === 'cookie' && STATE_CHANGING_METHODS.has(req.method) && req.headers['x-requested-with'] !== 'XMLHttpRequest') {
+            return res.status(403).json({ error: 'Ungültige Anfrage (CSRF-Schutz)' });
+        }
         try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-            req.user = decoded;
+            req.user = verifyJwt(extracted.token);
             return next();
-        } catch (err) {
+        } catch {
             return res.status(401).json({ error: 'Ungültiger Token' });
         }
     }
 
-    // 2. Try API key
+    // Fallback: x-api-key header
     const apiKey = req.headers['x-api-key'];
     if (apiKey) {
         if (typeof apiKey !== 'string' || !apiKey.trim()) {
@@ -120,15 +140,10 @@ const requirePermission = (resource, action, { requireAll = false } = {}) => {
 /**
  * Optional auth — attaches user if token present, but doesn't block.
  */
-const optionalAuth = (req, res, next) => {
-    const header = req.headers.authorization;
-    if (header && header.startsWith('Bearer ')) {
-        const token = header.split(' ')[1];
-        try {
-            req.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-        } catch (err) {
-            // ignore invalid token
-        }
+const optionalAuth = (req, _res, next) => {
+    const extracted = extractRequestToken(req);
+    if (extracted) {
+        try { req.user = verifyJwt(extracted.token); } catch { /* ignore invalid token */ }
     }
     next();
 };

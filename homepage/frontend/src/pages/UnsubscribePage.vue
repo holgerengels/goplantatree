@@ -53,18 +53,12 @@ const route = useRoute();
 const loading = ref(true);
 const state = ref('');
 const email = ref('');
-const name = ref('');
-const project = ref('');
-const topics = ref([]);
 const resubscribing = ref(false);
 
 onMounted(async () => {
     try {
-        const result = await api.get(`/subscribers/unsubscribe/${route.params.token}`);
+        const result = await api.post(`/subscribers/unsubscribe/${route.params.token}`);
         email.value = result.email;
-        name.value = result.name;
-        project.value = result.project;
-        topics.value = result.topics;
         state.value = 'unsubscribed';
     } catch {
         state.value = 'error';

@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import { getToken } from '../services/tokenStorage.js';
+import { useAuthStore } from '../stores/auth.js';
 import HomePage from '../pages/HomePage.vue';
 
 const routes = [
@@ -178,15 +178,18 @@ const router = createRouter({
     }
 });
 
-// Navigation guard for admin routes
-router.beforeEach((to, from, next) => {
+// Navigation guard for admin routes (verifies HttpOnly cookie session)
+router.beforeEach(async (to) => {
     if (to.meta.requiresAuth) {
-        const token = getToken();
-        if (!token) {
-            return next({ name: 'login', query: { redirect: to.fullPath } });
+        const auth = useAuthStore();
+        if (!auth.isAuthenticated) {
+            await auth.ensureSession(true);
+        }
+        if (!auth.isAuthenticated) {
+            return { name: 'login', query: { redirect: to.fullPath } };
         }
     }
-    next();
+    return true;
 });
 
 export default router;
