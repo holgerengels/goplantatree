@@ -58,21 +58,13 @@ router.get('/sitemap.xml', async (_req, res, next) => {
             const filter = entity.publishedField ? { [entity.publishedField]: true } : {};
             const items = await entity.model
                 .find(filter)
-                .select(`slug ${entity.scopeField || ''} updatedAt`)
+                .select('slug updatedAt')
                 .lean();
 
             for (const item of items) {
-                const slug = item.slug;
-                if (!slug) continue;
-                // Scoped entities (slug only unique per parent): /prefix/scope/slug
-                let path = slug;
-                if (entity.scopeField) {
-                    const scope = item[entity.scopeField];
-                    if (!scope) continue;
-                    path = `${scope}/${slug}`;
-                }
+                if (!item.slug) continue;
                 urls.push({
-                    loc: `${baseUrl}/${entity.urlPrefix}/${path}`,
+                    loc: `${baseUrl}/${entity.urlPrefix}/${item.slug}`,
                     lastmod: item.updatedAt?.toISOString(),
                     priority: '0.5',
                     changefreq: 'monthly'

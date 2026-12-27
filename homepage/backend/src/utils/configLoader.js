@@ -50,7 +50,7 @@ export const DETAIL_PAGE_PREFIX = 'detail-';
 
 /**
  * All entity configs with a public detail view (`public` block).
- * Returns [{ urlPrefix, scopeField, seo, sitemap, publishedField, model }].
+ * Returns [{ urlPrefix, seo, sitemap, publishedField, model }].
  * The Mongoose model is derived from `resource` ('trees' → 'Tree').
  */
 export function loadPublicEntities() {
@@ -68,7 +68,6 @@ export function loadPublicEntities() {
         }
         entities.push({
             urlPrefix: config.slug,
-            scopeField: config.public.scopeField || null,
             seo: config.public.seo || {},
             sitemap: config.public.sitemap !== false,
             publishedField: config.fields?.some(f => f.name === 'published') ? 'published' : null,

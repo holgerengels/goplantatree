@@ -9,15 +9,6 @@
     },
     "icon": "ShoppingCart",
     "adminOnly": true,
-    "public": {
-        "scopeField": "project",
-        "seo": {
-            "title": "name",
-            "description": "bezeichnungBotanisch",
-            "image": "image"
-        },
-        "sitemap": false
-    },
     "admin": {
         "filters": [
             "project"

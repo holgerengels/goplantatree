@@ -49,17 +49,15 @@ const getMediaUrl = async (imageSlug, variant = 'medium') => {
 const getPath = (obj, path) => path?.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 /**
- * Meta data for entity detail URLs (/:entity/:id or /:entity/:scope/:id),
- * driven by config.public ({ scopeField, seo: { title, description, image } }).
+ * Meta data for entity detail URLs (/:entity/:id),
+ * driven by config.public ({ seo: { title, description, image } }).
  */
 const resolveEntityMeta = async (parts) => {
+    if (parts.length !== 2) return null;
     const entity = loadPublicEntities().find(e => e.urlPrefix === parts[0]);
     if (!entity) return null;
-    const expectedParts = entity.scopeField ? 3 : 2;
-    if (parts.length !== expectedParts) return null;
 
-    const query = { slug: parts[expectedParts - 1] };
-    if (entity.scopeField) query[entity.scopeField] = parts[1];
+    const query = { slug: parts[1] };
     if (entity.publishedField) query[entity.publishedField] = true;
 
     const item = await entity.model.findOne(query).lean();

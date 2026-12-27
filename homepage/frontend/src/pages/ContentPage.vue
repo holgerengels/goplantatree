@@ -41,8 +41,8 @@ import { fillTemplate, getPath } from '../utils/fillTemplate.js';
  * Renders CMS pages. Three modes:
  *   - /seite/:slug                 → Page by slug
  *   - pageSlugOverride             → fixed Page (projekt-<slug>, 404, …)
- *   - entity + id (+ scope)        → entity detail: Page "detail-<entity-slug>" used as
- *                                    template, filled with the item ({{field}}, {{field|fmt}})
+ *   - entity + id             → entity detail: Page "detail-<entity-slug>" used as
+ *                               template, filled with the item ({{field}}, {{field|fmt}})
  */
 const DETAIL_PAGE_PREFIX = 'detail-';
 
@@ -53,7 +53,6 @@ const props = defineProps({
     pageSlugOverride: { type: String, default: '' },
     templateSlug: { type: String, default: '' },
     entity: { type: String, default: '' },   // entity slug, e.g. "baeume"
-    scope: { type: String, default: '' },    // scope value, e.g. project slug for offerings
     id: { type: String, default: '' }        // item slug / id
 });
 
@@ -168,16 +167,11 @@ const loadEntityPage = async () => {
     const config = await configStore.fetchConfig(entityInfo.configName);
     if (!config.public) throw notFoundError();
 
-    // Scoped entities (slug only unique within scope) need the scope segment — and vice versa
-    const scopeField = config.public.scopeField;
-    if (!!scopeField !== !!props.scope) throw notFoundError();
-    const query = scopeField ? `?${scopeField}=${encodeURIComponent(props.scope)}` : '';
-
     const defaultTemplateSlug = `${DETAIL_PAGE_PREFIX}${props.entity}`;
     const preferredTemplateSlug = props.templateSlug || defaultTemplateSlug;
     const [preferredTemplate, item] = await Promise.all([
         fetchTemplateOrNullOn404(preferredTemplateSlug),
-        api.get(`${config.api.replace('/api/v1', '')}/${encodeURIComponent(props.id)}${query}`)
+        api.get(`${config.api.replace('/api/v1', '')}/${encodeURIComponent(props.id)}`)
     ]);
 
     let template = preferredTemplate;
@@ -234,7 +228,7 @@ onUnmounted(() => {
 });
 
 onMounted(loadPage);
-watch(() => [slug.value, props.entity, props.scope, props.id], loadPage);
+watch(() => [slug.value, props.entity, props.id], loadPage);
 </script>
 
 <style scoped>

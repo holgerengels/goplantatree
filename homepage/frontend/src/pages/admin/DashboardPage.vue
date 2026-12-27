@@ -55,10 +55,7 @@
               </td>
               <td>
                 <span v-if="check.listPage.page" class="status-ok">
-                  <template v-if="check.listPage.isScoped">
-                    ✓ In {{ check.listPage.page.slug }}
-                  </template>
-                  <a v-else :href="`/${check.listPage.page.slug}`" target="_blank">
+                  <a :href="`/${check.listPage.page.slug}`" target="_blank">
                     ✓ /{{ check.listPage.page.slug }}
                   </a>
                 </span>
@@ -141,8 +138,7 @@ const runConsistencyCheck = async () => {
                 },
                 listPage: {
                     expected: pt === 'pflanzung' ? 'pflanzblog' : pt,
-                    page: listFound || null,
-                    isScoped: false
+                    page: listFound || null
                 },
                 ok: !!postDetailFound && !!listFound
             });
@@ -161,26 +157,11 @@ const runConsistencyCheck = async () => {
 
             const macroNameMap = {
                 'baeume': 'trees',
-                'angebote': 'offerings',
                 'projekte': 'projects'
             };
             const expectedMacro = macroNameMap[ent.slug] || ent.slug;
             const macroRegex = new RegExp(`\\[\\[${expectedMacro}\\b`, 'i');
-
-            let listFound = null;
-            let listExpected = ent.slug;
-            let isScoped = false;
-
-            if (cfg.public?.scopeField === 'project') {
-                // Scoped entities (offerings per project) don't have a single global list page,
-                // but are embedded into project pages via macro
-                isScoped = true;
-                const pagesWithMacro = pageList.filter(p => p.content && macroRegex.test(p.content));
-                listFound = pagesWithMacro.length > 0 ? { slug: `${pagesWithMacro.length} Projektseite(n)` } : null;
-                listExpected = `[[${expectedMacro}]] in Projektseiten`;
-            } else {
-                listFound = pageList.find(p => (p.content && macroRegex.test(p.content)) || p.slug === ent.slug);
-            }
+            const listFound = pageList.find(p => (p.content && macroRegex.test(p.content)) || p.slug === ent.slug);
 
             checks.push({
                 category: 'Entity-Typ',
@@ -191,9 +172,8 @@ const runConsistencyCheck = async () => {
                     page: detailFound || null
                 },
                 listPage: {
-                    expected: listExpected,
-                    page: listFound || null,
-                    isScoped
+                    expected: ent.slug,
+                    page: listFound || null
                 },
                 ok: !!detailFound && !!listFound
             });
