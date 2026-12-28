@@ -20,7 +20,7 @@
     "@tiptap/vue-3": "^3.35.3",
     "jsep": "^1.6.0",
     "lucide-vue-next": "^1.0.0",
-    "pinia": "^2.3.1",
+    "pinia": "^4.1.1",
     "vue": "^3.5.48",
     "vue-router": "^4.6.4"
   },
