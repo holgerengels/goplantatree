@@ -1,24 +1,27 @@
-name: Dependabot Auto-Merge & Publish
+# Identisch in tix, synx, zsl-arbeitshefte-katalog, goplantatree und kmap – Änderungen bitte überall übernehmen.
+name: Dependabot Auto-Merge
 
 on:
   workflow_run:
     workflows: ["CI & Docker Publish"]
     types: [completed]
+  # Manuell starten, um liegengebliebene PRs nachzuholen
   workflow_dispatch:
 
 permissions:
   contents: write
   pull-requests: write
-  issues: write
-  packages: write
+  actions: write
 
+# GitHub lässt nur einen Lauf warten und bricht ältere wartende ab.
+# Das ist unkritisch, weil jeder Lauf alle offenen PRs prüft.
 concurrency:
-  group: dependabot-automerge-main
+  group: dependabot-automerge
   cancel-in-progress: false
 
 jobs:
-  automerge-and-publish:
-    name: Auto-Merge Minor/Patch & Push GHCR
+  automerge:
+    name: Auto-Merge Minor/Patch
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
@@ -27,118 +30,66 @@ jobs:
         github.event.workflow_run.actor.login == 'dependabot[bot]'
       )
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - name: Prüfe alle offenen Dependabot-PRs & merge grüne Minor/Patch-Updates
+      - name: Merge grüne Minor-/Patch-PRs von Dependabot
         id: merge
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          MERGED_ANY=false
 
-          PRS=$(gh api "repos/${REPO}/pulls?state=open&base=main&per_page=50" \
-            --jq '[.[] | select(.user.login == "dependabot[bot]" or .user.login == "app/dependabot") | {number, sha: .head.sha, title}]')
-
-          COUNT=$(printf '%s' "${PRS}" | jq 'length')
-          if [ "${COUNT}" -eq 0 ]; then
-            echo "Keine offenen Dependabot-PRs gefunden."
-            echo "merged=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          for row in $(printf '%s' "${PRS}" | jq -r '.[] | @base64'); do
-            _jq() { printf '%s' "${row}" | base64 --decode | jq -r "${1}"; }
-            PR_NUMBER=$(_jq '.number')
-            PR_SHA=$(_jq '.sha')
-            PR_TITLE=$(_jq '.title')
-
-            echo "--- Prüfe PR #${PR_NUMBER}: ${PR_TITLE} (${PR_SHA}) ---"
-            COMMIT_MSGS=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/commits" --jq '.[].commit.message')
-
-            if ! printf '%s\n' "${COMMIT_MSGS}" | grep -q 'updated-dependencies:'; then
-              echo "Keine Dependabot-Metadaten in PR #${PR_NUMBER} – überspringe."
-              continue
-            fi
-
-            if printf '%s\n' "${COMMIT_MSGS}" | grep -qE 'update-type:[[:space:]]*(version|security)-update:semver-major'; then
-              echo "PR #${PR_NUMBER} enthält ein Major-Update – bleibt zur manuellen Prüfung offen."
-              continue
-            fi
-
-            # Prüfe ob die CI-Tests auf diesem Commit erfolgreich durchgelaufen sind
-            CHECKS_OK=$(gh api "repos/${REPO}/commits/${PR_SHA}/check-runs" \
-              --jq '[.check_runs[] | select(.name == "Backend & Frontend Tests (Node 22)" and .status == "completed" and .conclusion == "success")] | length')
-
-            if [ "${CHECKS_OK}" -eq 0 ]; then
-              echo "CI-Tests für PR #${PR_NUMBER} noch nicht grün abgeschlossen – überspringe vorerst."
-              continue
-            fi
-
-            PR_DETAIL=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
-            MERGEABLE=$(printf '%s' "${PR_DETAIL}" | jq -r '.mergeable')
-            MERGEABLE_STATE=$(printf '%s' "${PR_DETAIL}" | jq -r '.mergeable_state')
-
-            if [ "${MERGEABLE}" = "false" ] || [ "${MERGEABLE_STATE}" = "dirty" ]; then
-              echo "PR #${PR_NUMBER} hat Merge-Konflikte – fordere @dependabot rebase an."
-              gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body "@dependabot rebase" || true
-              continue
-            fi
-
-            echo "Versuche Squash-Merge für PR #${PR_NUMBER} (${PR_SHA})..."
-            if gh pr merge "${PR_NUMBER}" \
-              --repo "${REPO}" \
-              --squash \
-              --delete-branch \
-              --match-head-commit "${PR_SHA}"; then
-              echo "PR #${PR_NUMBER} erfolgreich gemerged!"
-              MERGED_ANY=true
-              sleep 2
+          # Erfolgreich, wenn alle Updates der Commit-Message (stdin) Minor oder Patch sind.
+          # Bei Sicherheitsupdates fehlt der update-type, dann zählen die Versionsnummern ("from 1.2.3 to 1.4.0").
+          is_minor_or_patch() {
+            local msg types
+            msg=$(cat)
+            grep -q 'updated-dependencies:' <<< "${msg}" || return 1
+            types=$(sed -nE 's/^[[:space:]]*update-type:[[:space:]]*([^[:space:]]+).*$/\1/p' <<< "${msg}")
+            if [ -n "${types}" ]; then
+              ! grep -qvE '^(version|security)-update:semver-(patch|minor)$' <<< "${types}"
             else
-              echo "Merge für PR #${PR_NUMBER} fehlgeschlagen (wahrscheinlich neuer Lockfile-Konflikt nach vorherigem Merge) – fordere @dependabot rebase an."
-              gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body "@dependabot rebase" || true
+              { grep -oE 'from v?[0-9][^[:space:]]* to v?[0-9][^[:space:]]*' <<< "${msg}" || true; } |
+                awk '{ sub(/^v/, "", $2); sub(/^v/, "", $4); split($2, a, "."); split($4, b, ".")
+                       n++; if (a[1] != b[1] || a[1] == "0") bad = 1 }
+                     END { exit (n == 0 || bad) }'
             fi
-          done
+          }
 
-          echo "merged=${MERGED_ANY}" >> "$GITHUB_OUTPUT"
+          merged=false
+          prs=$(gh api "repos/${REPO}/pulls?state=open&base=${BRANCH}&sort=created&direction=asc&per_page=100" \
+            --jq '.[] | select(.user.login == "dependabot[bot]") | "\(.number) \(.head.sha)"')
 
-      # Merges über GITHUB_TOKEN lösen keinen neuen `on: push`-Workflow aus,
-      # daher bauen und pushen wir das neue Image hier direkt vom frisch gemergten main-Stand.
-      - name: Checkout aktualisiertes main
+          while read -r number sha; do
+            [ -n "${number}" ] || continue
+
+            if ! gh api "repos/${REPO}/pulls/${number}/commits" --jq '.[].commit.message' | is_minor_or_patch; then
+              echo "PR #${number}: Major- oder unklares Update – bleibt zur manuellen Prüfung offen."
+              continue
+            fi
+
+            green=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=pull_request&status=success" --jq '.total_count')
+            if [ "${green}" -eq 0 ]; then
+              echo "PR #${number}: CI für ${sha} nicht grün – übersprungen."
+              continue
+            fi
+
+            # Direkt nach einem anderen Merge kann GitHub kurz ablehnen, daher ein zweiter Versuch.
+            # Bei Konflikten aktualisiert Dependabot den PR selbst, danach läuft dieser Workflow erneut.
+            for attempt in 1 2; do
+              if gh pr merge "${number}" --repo "${REPO}" --squash --delete-branch --match-head-commit "${sha}"; then
+                echo "PR #${number}: gemergt."
+                merged=true
+                break
+              fi
+              [ "${attempt}" -eq 2 ] && echo "::warning::PR #${number} konnte nicht gemergt werden." || sleep 10
+            done
+          done <<< "${prs}"
+
+          echo "merged=${merged}" >> "$GITHUB_OUTPUT"
+
+      # Merges mit GITHUB_TOKEN lösen kein `on: push` aus. Die CI testet den gemergten Stand und pusht das Image.
+      - name: Starte CI & Docker Publish
         if: steps.merge.outputs.merged == 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: main
-
-      - name: Ermittle neuen main-Commit-SHA
-        if: steps.merge.outputs.merged == 'true'
-        id: sha
-        run: echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        if: steps.merge.outputs.merged == 'true'
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to GitHub Container Registry
-        if: steps.merge.outputs.merged == 'true'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push ghcr.io/${{ github.repository }}
-        if: steps.merge.outputs.merged == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: homepage
-          file: homepage/deploy/app.docker
-          pull: true
-          push: true
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:sha-${{ steps.sha.outputs.main_sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        run: gh workflow run ci.yml --repo "${REPO}" --ref "${BRANCH}"
